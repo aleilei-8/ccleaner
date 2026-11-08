@@ -34,6 +34,89 @@ from report import generate_clean_report
 logger = logging.getLogger(__name__)
 
 
+class ConfirmDialog(ctk.CTkToplevel):
+    """自定义确认弹窗。
+
+    修复点：原生 ``tkinter.messagebox.askyesno`` 在内容过长（如深度清理的 41
+    类清单）时会把弹窗撑到超出屏幕高度，导致底部的「确定」按钮被挤出可视区、
+    无法点击。本弹窗将长内容放进**可滚动主体**，把「确定 / 取消」按钮**固定
+    在底部页脚**（永远可见），并限制窗口最大高度为屏幕 82%，彻底解决点不到的问题。
+    """
+
+    def __init__(self, master, title: str = "确认操作", message: str = "",
+                 confirm_text: str = "确定", cancel_text: str = "取消",
+                 accent: str = "#1E88E5"):
+        super().__init__(master)
+        self.result = False
+        self.title(title)
+        self.resizable(True, True)
+        self.configure(fg_color="#0f1422")
+        self.transient(master)
+        self.grab_set()
+        self.attributes("-topmost", True)
+
+        # 头部
+        header = ctk.CTkFrame(self, fg_color="#161d33", corner_radius=0, height=54)
+        header.pack(fill="x", side="top")
+        header.pack_propagate(False)
+        ctk.CTkLabel(
+            header, text=f"🛡 {title}",
+            font=ctk.CTkFont(size=15, weight="bold"), text_color="#eaf2ff",
+        ).pack(side="left", padx=18, pady=12)
+
+        # 主体（可滚动，承载长文本，溢出时内部滚动而非撑大窗口）
+        body = ctk.CTkScrollableFrame(self, fg_color="#0f1422")
+        body.pack(fill="both", expand=True, padx=18, pady=14)
+        ctk.CTkLabel(
+            body, text=message, font=ctk.CTkFont(size=12),
+            text_color="#cdd9f0", justify="left", anchor="nw",
+            wraplength=540,
+        ).pack(anchor="nw", fill="both", expand=True)
+
+        # 底部固定按钮栏（side=bottom，始终在窗口底部可见）
+        footer = ctk.CTkFrame(self, fg_color="#161d33", corner_radius=0, height=62)
+        footer.pack(fill="x", side="bottom")
+        footer.pack_propagate(False)
+        ctk.CTkButton(
+            footer, text=cancel_text, width=120, height=38,
+            fg_color="#2b3566", hover_color="#37447a", command=self._cancel,
+        ).pack(side="right", padx=(8, 18), pady=12)
+        ctk.CTkButton(
+            footer, text=confirm_text, width=120, height=38,
+            fg_color=accent, hover_color="#1565c0", command=self._ok,
+        ).pack(side="right", padx=8, pady=12)
+
+        # 尺寸：按内容估算，但限制最大高度为屏幕 82%，保证按钮永不可见区域外
+        self.update_idletasks()
+        sw = self.winfo_screenwidth()
+        sh = self.winfo_screenheight()
+        w = 600
+        line_count = message.count("\n") + 1
+        desired_h = 54 + 62 + max(28 * line_count, 60) + 36  # 头部+页脚+正文+留白
+        max_h = int(sh * 0.82)
+        h = min(max(desired_h, 240), max_h)
+        self.minsize(460, 220)
+        self.maxsize(sw, sh)
+        x = max(0, (sw - w) // 2)
+        y = max(0, (sh - h) // 2)
+        self.geometry(f"{w}x{h}+{x}+{y}")
+
+        self.protocol("WM_DELETE_WINDOW", self._cancel)
+        self.bind("<Return>", lambda _e: self._ok())
+        self.bind("<Escape>", lambda _e: self._cancel())
+        self.focus_set()
+
+    def _ok(self):
+        self.result = True
+        self.grab_release()
+        self.destroy()
+
+    def _cancel(self):
+        self.result = False
+        self.grab_release()
+        self.destroy()
+
+
 class CleanerGUI(ctk.CTk):
     """C盘清理大师主界面 v3.3。"""
 
@@ -1255,6 +1338,11 @@ class CleanerGUI(ctk.CTk):
             pass
         logger.info(message)
 
-    def _confirm(self, message: str) -> bool:
-        import tkinter.messagebox as mb
-        return mb.askyesno("确认操作", message)
+    def _confirm(self, message: str, title: str = "确认操作") -> bool:
+        """弹出自定义确认对话框（长内容可滚动、按钮常驻底部），阻塞返回 bool。
+
+        取代了会撑爆屏幕的原生 messagebox，修复「深度清理时确定按钮点不到」的问题。
+        """
+        dialog = ConfirmDialog(self, title=title, message=message)
+        self.wait_window(dialog)
+        return getattr(dialog, "result", False)
