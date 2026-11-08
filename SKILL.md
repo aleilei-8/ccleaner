@@ -1,0 +1,113 @@
+---
+name: ccleaner
+description: >-
+  Windows C 盘垃圾清理与磁盘分析工具（CCleaner）。当用户说"清理C盘""C盘满了""磁盘空间不足""磁盘清理""释放C盘空间""C盘爆红"，或需要分析 C 盘占用/大文件/重复文件/空文件夹时，加载此技能。提供安全的扫描与安全清理：默认仅处理安全类别（排除需管理员的高危系统命令类与默认关闭的高危缓存），默认隔离模式（先移入恢复站、可一键还原，绝不静默永久删除），不确认不删除。也可启动图形界面交互清理。仅支持 Windows。
+---
+
+# CCleaner 技能（Windows C 盘清理与磁盘分析）
+
+一个把"C 盘满了 → 安全清理"这套固定动作封装成可一句话调用的技能。基于独立的
+CCleaner 桌面项目（Python + CustomTkinter）。本技能包**同时内置**：
+
+- **无界面(headless)引擎** `engine/`（scanner/cleaner/config/utils/quarantine/analyzer），
+  可直接在 WorkBuddy 任务环境里运行，无需打开 GUI；
+- **完整图形界面** `gui.py` / `main.py`（及其依赖模块 scanner/cleaner/config/utils/
+  quarantine/analyzer/systemtools/report），支持交互式深度清理、恢复站、分析迁移等。
+
+GUI 已修复「深度清理确认弹窗过长导致确定按钮点不到」的问题（长清单可滚动、按钮固定底部）。
+
+## 什么时候用
+- 用户抱怨或使用电脑时 C 盘空间紧张 / 爆满。
+- 用户要求"清理一下C盘""释放空间""磁盘清理"。
+- 用户想了解 C 盘被什么占满（目录占用、大文件）。
+- 想快速安全地腾出空间，又不希望误删系统/个人文件。
+
+## 为什么是技能而不是专家
+清理是一套"按流程做、结果稳定"的执行动作，正好是技能（执行能力/工具层）的定位；
+专家适合"这事该怎么做、得问我"的判断型咨询。这里要的是**实际执行清理**，做技能。
+
+## 安全边界（务必遵守）
+1. **只动安全类别**：`default_enabled` 且 `clean_target != "command"` 且
+   `requires_admin` 为假。自动排除 WinSxS 组件存储、系统还原点、休眠文件(hiberfil.sys)、
+   Windows.old 等需管理员的高危命令类，以及微信/QQ 等默认关闭的高危缓存。
+2. **隔离模式默认开启**：被清理文件先移入恢复站（隔离区），可一键还原；
+   除非用户明确要求 `--purge`，否则绝不永久删除。
+3. **不确认不删除**：`clean` 必须显式 `--yes` 才真正执行；否则只做 dry-run 汇报。
+4. **硬保护黑名单**（引擎内置，不可绕过）：System32/SysWOW64、Program Files、
+   Windows 核心文件(.dll/.sys/.exe)、引导文件、注册表、被进程占用的文件、>4GB 大文件。
+
+## 怎么调用（headless CLI）
+技能目录下的 `ccleaner_cli.py` 是入口，所有命令支持 `--json`（便于 Agent 解析）：
+
+```bash
+# 1) 先看磁盘空间（总/已用/可用/使用率），判断是否真的满
+python ccleaner_cli.py status --drive C:
+
+# 2) 扫描安全类别，汇报可清理的项数与大小（只读，不删）
+python ccleaner_cli.py scan
+
+# 3) 实际清理（隔离模式）。务必先让用户确认，再带 --yes
+python ccleaner_cli.py clean --yes
+
+# 4) 只读分析 C 盘顶级目录占用（不删任何东西）
+python ccleaner_cli.py analyze
+
+# 5) 启动图形界面交互清理（技能包已内置 GUI，直接运行即可）
+python main.py
+#    也可经 CLI 启动（会优先使用技能包内自带的 GUI）：python ccleaner_cli.py open-gui
+```
+
+### 推荐 Agent 工作流
+1. 用 `status` 确认磁盘使用率（≥75% 提示、≥90% 告警）。
+2. 用 `scan` 给出"可安全清理合计 X 项 / Y 大小"，**把数字告诉用户并请求确认**。
+3. 用户确认后，用 `clean --yes`（隔离模式）执行；汇报释放空间与隔离项数量。
+4. 若用户想要更彻底（含系统级 WinSxS 等），提示需以管理员运行图形界面
+   （`open-gui` 或 `python main.py`），并在 GUI 中手动开启高危项——**不要**在 headless
+   里自动跑 `command` 类（不可逆、需管理员）。
+
+## 依赖
+- 仅 Windows；Python 3.8+。
+- **headless 引擎**（`engine/` 与 `ccleaner_cli.py`）只用标准库（ctypes/subprocess 等），
+  **无需额外 pip 依赖**即可运行 `status/scan/clean/analyze`。
+- **图形界面**（`gui.py` / `main.py`）需要：`customtkinter>=5.2.0`、`psutil>=5.9.0`、
+  `Pillow>=9.0.0`（已写入 `requirements.txt`），安装后运行 `python main.py` 启动。
+
+## 发布到 WorkBuddy 开放平台
+本技能目录即为可直接上架的技能包：
+```
+ccleaner/
+├── SKILL.md            # 技能清单（frontmatter name/description）+ 使用与安全说明
+├── ccleaner_cli.py     # headless 入口，所有命令支持 --json（只读+隔离+需确认）
+├── engine/             # 无 GUI 依赖的核心引擎（scanner/cleaner/config/utils/quarantine/analyzer）
+├── gui.py / main.py    # 图形界面（已修复深度清理确认弹窗过长 bug）
+├── scanner/cleaner/config/utils/quarantine/analyzer/systemtools/report.py  # GUI 依赖模块
+├── app_icon.ico/png    # 应用图标
+├── requirements.txt    # GUI 侧依赖：customtkinter / psutil / Pillow
+├── README.md           # 项目说明
+└── Professional_marketplace_cover_2026-11-08T17-48-36.png  # 市场封面（1280×640）
+```
+上架步骤（具体以 [open.workbuddy.cn](https://open.workbuddy.cn) 官方流程为准）：
+1. 在开放平台完成开发者认证并创建技能，上传本目录（含 SKILL.md）。
+2. 填写名称/简介时标注"**仅支持 Windows**"，避免跨平台用户误装。
+3. 用上面的封面图作为市场展示图。
+4. 形态选择：清理是"省时间"的确定性流程 → 选**技能**而非专家；定价适合**一次性买断**
+   （功能稳定、很少改）。
+5. 提交审核，通过后即可上架，他人安装后遇到"C 盘满/清理C盘"等诉求会被自动调用。
+
+> 提示：本技能默认只读 + 隔离 + 需确认，已在开放平台场景里保持安全；如需更彻底的
+> 系统级清理（WinSxS/还原点/休眠文件/Windows.old），请在 GUI 中以管理员手动开启，
+> 不要在无人值守的 headless 流程里自动跑。
+
+## 最近修复（v3.3.1）
+- 深度清理 / 系统清理的确认弹窗（`gui.py` 的 `ConfirmDialog`）原本用原生
+  `messagebox.askyesno`，类别过多（如 41 类）时弹窗被撑到超出屏幕、底部「确定」按钮
+  点不到。已替换为自定义弹窗：**长清单放进可滚动主体、确定/取消按钮固定底部常驻、
+  窗口最大高度限制为屏幕 82%**，彻底解决。该修复同时覆盖卸载 / 注册表残留 /
+  清空隔离区等所有确认场景。
+
+## 可选增强（未内置，按需）
+- **主动巡检自动化**：在 WorkBuddy 建一个每日/每周一次的自动化，运行
+  `ccleaner_cli.py status --json`，当使用率 ≥ 阈值时通知用户并建议调用本技能；
+  **不要**让自动化自动删除，只做监测+提醒。
+- **恢复站管理**：隔离文件在 `%LOCALAPPDATA%/CCleaner/quarantine`，可用原项目 GUI
+  的"恢复站"Tab 还原或永久清除。

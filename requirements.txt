@@ -1,3 +1,10 @@
+# CCleaner 技能包依赖
+#
+# headless 引擎（engine/ 与 ccleaner_cli.py）仅使用 Python 标准库
+# （ctypes / subprocess 等），无需安装任何 pip 包即可运行
+# status / scan / clean / analyze。
+#
+# 图形界面（gui.py / main.py）需要以下依赖：
 customtkinter>=5.2.0
 psutil>=5.9.0
 Pillow>=9.0.0

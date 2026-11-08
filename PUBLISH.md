@@ -1,0 +1,39 @@
+# CCleaner 技能 · 上架指引
+
+本目录即为可直接提交到 WorkBuddy 开放平台的技能包（**已含图形界面 + headless 引擎**，深度清理确认弹窗 bug 已修复）。
+
+## 目录结构
+```
+ccleaner/
+├── SKILL.md            # 技能清单（frontmatter）+ 使用与安全说明
+├── ccleaner_cli.py     # headless 入口，所有命令支持 --json
+├── engine/             # 无 GUI 依赖核心引擎（scanner/cleaner/config/utils/quarantine/analyzer）
+├── gui.py / main.py    # 图形界面（已修复深度清理确认弹窗过长 bug）
+├── scanner/cleaner/config/utils/quarantine/analyzer/systemtools/report.py  # GUI 依赖模块
+├── app_icon.ico/png    # 应用图标
+├── requirements.txt    # GUI 侧依赖：customtkinter / psutil / Pillow（headless 纯标准库）
+├── README.md           # 项目说明
+└── Professional_marketplace_cover_2026-11-08T17-48-36.png  # 市场封面 1280×640
+```
+
+## 上架步骤（以 open.workbuddy.cn 官方流程为准）
+1. 开放平台创建技能 → 上传本目录（必须含 SKILL.md）。
+2. 名称/简介标注「**仅支持 Windows**」，避免跨平台误装。
+3. 用上面的封面图作市场展示图。
+4. 形态选「**技能**」（确定性省时流程）而非专家；定价建议「**一次性买断**」。
+5. 提交审核，通过后他人说「C 盘满了 / 清理 C 盘」即会被自动调用。
+
+## 安全红线（上架后也生效）
+- headless 默认只读 + 隔离 + 需确认；绝不静默删除。
+- 隔离目录：`%LOCALAPPDATA%\CCleaner\quarantine\`（可一键恢复）。
+- 系统级清理（WinSxS/还原点/休眠/Windows.old）仅 GUI 管理员手动开启，
+  不进 headless 无人值守流程。
+- GUI 深度清理确认弹窗已修复：长清单可滚动、确定/取消按钮固定底部常驻，
+  窗口最大高度为屏幕 82%，按钮永不落出可视区。
+
+## 验证命令（发布前自测）
+```bat
+python ccleaner_cli.py scan --json    :: 只读扫描，看可回收空间（headless，纯标准库）
+python ccleaner_cli.py analyze --json :: 分析 C 盘占用
+python main.py                       :: 启动图形界面（需先 pip install -r requirements.txt）
+```
