@@ -146,8 +146,20 @@ class Scanner:
                 )
             except (KeyError, IndexError):
                 pass
-        results = [expanded]
-        return results
+        # %DRIVES%：在所有固定磁盘上搜寻（社交软件改盘安装后仍找得到）
+        if re.search(r"%DRIVES%", expanded, re.IGNORECASE):
+            results = []
+            for drive in get_all_drives():
+                try:
+                    dtype = ctypes.windll.kernel32.GetDriveTypeW(ctypes.c_wchar_p(drive))
+                except (OSError, AttributeError):
+                    dtype = 3
+                if dtype != 3:  # 仅固定磁盘，跳过光驱/网络盘/U 盘
+                    continue
+                results.append(re.sub(r"%DRIVES%", drive.rstrip("\\"), expanded,
+                                      flags=re.IGNORECASE))
+            return list(dict.fromkeys(results))
+        return [expanded]
 
     # ======================== 安全保护检查 ========================
 

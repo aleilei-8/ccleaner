@@ -21,6 +21,29 @@ A safe, reliable Windows C-drive junk-file cleaner and disk toolkit, built with 
 - **Smart clean (v3.2)** — after a one-click scan, only safe categories (non-system, non-high-risk) are auto-checked and sent to confirmation; restorable in quarantine mode.
 - **Live logging** — every operation is logged and mirrored to the bottom status bar.
 
+### v3.4 highlights (inspired by GrClean / optimizerDuck)
+- **11-factor health score (0–100)** — weighted by free system-disk space (28), junk size (12),
+  disk health (11), social caches (8), duplicates (8), startup items (7), filesystem/4K (7),
+  drive capacity (5), update/temp backlog (5), releasable system files (5), registry junk (4);
+  five grades (Excellent / Good / Fair / Poor / Critical) with targeted advice.
+- **Social-cache 4-tier cleanup** — ① safe temp caches (on by default) ② advice images/videos
+  (off) ③ caution transferred files (off) ④ **locked chat databases (`Msg*.db`) — never
+  deletable**. Cross-drive auto-discovery via `%DRIVES%` finds WeChat/QQ/WeCom/Lark data even
+  after the app was installed on another drive.
+- **C-Drive Slim Wizard** — aggregates all releasable items into one estimate and links it to
+  the health score; real cleanup still goes through the confirmation list + quarantine.
+- **Three-stage duplicate detection** — size grouping → 4 KB head/tail blake2b bucketing →
+  full SHA-256 verification (fast and zero false positives).
+- **App-data migration with `mklink /J`** — verifies target free space > 1.2× source,
+  moves the directory cross-volume, backfills the original path with a directory junction so
+  the app keeps working, verifies the link, and rolls back automatically on any failure.
+- **Safety trinity** — append-only `audit.jsonl` audit log, session path reverse-lookup that
+  rejects forged paths, and mandatory `.reg` export before registry cleanup (aborts if backup
+  fails). The quarantine now defaults to a **non-system drive** and uses Win32
+  `MoveFileExW` cross-volume moves, so cleaning actually frees C-drive space instead of just
+  relocating files within the same drive.
+- **New headless commands** — `health`, `duplicates`, `migrate-app` (all support `--json`).
+
 ## Installation
 
 ```bash

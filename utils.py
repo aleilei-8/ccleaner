@@ -437,12 +437,47 @@ def find_large_files(
 
 # ======================= 重复文件查找 =======================
 
+def _hash_head_tail(file_path: str, chunk: int = 4096) -> Optional[str]:
+    """快速哈希：取文件首尾各 4KB，用于粗分桶（避免大文件全量读盘）。"""
+    import hashlib
+    try:
+        h = hashlib.blake2b(digest_size=16)
+        size = os.path.getsize(file_path)
+        with open(file_path, "rb") as f:
+            h.update(f.read(chunk))
+            if size > chunk * 2:
+                f.seek(-chunk, os.SEEK_END)
+                h.update(f.read(chunk))
+        h.update(str(size).encode("ascii"))
+        return h.hexdigest()
+    except OSError:
+        return None
+
+
+def _calc_file_sha256(file_path: str, chunk_size: int = 1024 * 1024) -> Optional[str]:
+    """全量 SHA-256 校验（最终判定，零误判）。"""
+    import hashlib
+    try:
+        h = hashlib.sha256()
+        with open(file_path, "rb") as f:
+            for block in iter(lambda: f.read(chunk_size), b""):
+                h.update(block)
+        return h.hexdigest()
+    except OSError:
+        return None
+
+
 def find_duplicate_files(
     scan_paths: List[str],
     min_size_mb: int = 1,
     cancel_event: Optional[threading.Event] = None,
 ) -> Dict[str, List[str]]:
-    """查找重复文件（基于文件大小和 MD5 哈希）。
+    """查找重复文件（三级哈希，快且不误判）。
+
+    借鉴 GrClean 的三级校验策略：
+      1) 按文件大小分组（最快，淘汰绝大多数文件）；
+      2) 组内对首尾各 4KB 做 blake2b 粗分桶（只读写 8KB，速度极快）；
+      3) 桶内做全量 SHA-256 校验，完全一致才判定为重复。
 
     Args:
         scan_paths: 要扫描的路径列表。
@@ -450,21 +485,17 @@ def find_duplicate_files(
         cancel_event: 取消事件。
 
     Returns:
-        字典 {文件哈希: [文件路径列表]}，仅包含重复文件（列表长度 > 1）。
+        字典 {SHA-256: [文件路径列表]}，仅包含重复文件（列表长度 > 1）。
     """
-    import hashlib
-
     min_size_bytes = min_size_mb * 1024 * 1024
 
     # 第一阶段：按大小分组
     size_groups: Dict[int, List[str]] = {}
-
     for scan_path in scan_paths:
         if cancel_event and cancel_event.is_set():
             break
         if not os.path.exists(scan_path):
             continue
-
         try:
             for root, dirs, files in os.walk(scan_path):
                 if cancel_event and cancel_event.is_set():
@@ -476,37 +507,41 @@ def find_duplicate_files(
                     try:
                         size = os.path.getsize(file_path)
                         if size >= min_size_bytes:
-                            if size not in size_groups:
-                                size_groups[size] = []
-                            size_groups[size].append(file_path)
+                            size_groups.setdefault(size, []).append(file_path)
                     except OSError:
                         continue
         except OSError:
             continue
 
-    # 第二阶段：对大小相同的文件计算 MD5
-    hash_groups: Dict[str, List[str]] = {}
-
+    # 第二阶段：首尾 4KB 快速分桶
+    quick_groups: Dict[Tuple[int, str], List[str]] = {}
     for size, files in size_groups.items():
         if len(files) < 2:
-            continue  # 大小唯一的文件不可能是重复文件
+            continue
         if cancel_event and cancel_event.is_set():
             break
-
         for file_path in files:
             if cancel_event and cancel_event.is_set():
                 break
-            try:
-                file_hash = _calc_file_md5(file_path)
-                if file_hash:
-                    if file_hash not in hash_groups:
-                        hash_groups[file_hash] = []
-                    hash_groups[file_hash].append(file_path)
-            except OSError:
-                continue
+            quick = _hash_head_tail(file_path)
+            if quick:
+                quick_groups.setdefault((size, quick), []).append(file_path)
 
-    # 仅返回重复文件（哈希组长度 > 1）
-    return {h: paths for h, paths in hash_groups.items() if len(paths) > 1}
+    # 第三阶段：桶内全量 SHA-256 最终校验
+    final_groups: Dict[str, List[str]] = {}
+    for (size, _quick), files in quick_groups.items():
+        if len(files) < 2:
+            continue
+        if cancel_event and cancel_event.is_set():
+            break
+        for file_path in files:
+            if cancel_event and cancel_event.is_set():
+                break
+            digest = _calc_file_sha256(file_path)
+            if digest:
+                final_groups.setdefault(digest, []).append(file_path)
+
+    return {h: paths for h, paths in final_groups.items() if len(paths) > 1}
 
 
 def _calc_file_md5(file_path: str, chunk_size: int = 8192) -> Optional[str]:

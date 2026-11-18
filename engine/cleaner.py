@@ -17,6 +17,7 @@ import threading
 import time
 import shutil
 import ctypes
+import fnmatch
 import subprocess
 from typing import Dict, List, Tuple, Optional, Callable
 from dataclasses import dataclass, field
@@ -26,9 +27,11 @@ from config import (
     get_protected_directories,
     get_protected_extensions_in_windows,
     get_protected_files,
+    get_protected_system_files_pattern,
 )
 from utils import normalize_path, is_sub_path, is_file_in_use, format_size, empty_recycle_bin, is_process_elevated
 from quarantine import Quarantine
+from audit import AuditLog, PathRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -79,18 +82,29 @@ class Cleaner:
     RETRY_DELAY = 1
 
     def __init__(self, large_file_threshold: int = LARGE_FILE_THRESHOLD,
-                 quarantine: Optional[Quarantine] = None):
+                 quarantine: Optional[Quarantine] = None,
+                 audit_log: Optional[AuditLog] = None,
+                 path_registry: Optional[PathRegistry] = None):
         """初始化清理器，加载保护规则。
 
         Args:
             large_file_threshold: 大文件保护阈值（字节），超过则跳过。
             quarantine: 隔离区管理器（可注入，默认新建）。隔离模式开启时删除改移动。
+            audit_log: 审计日志（可选，默认 %LOCALAPPDATA%\\CCleaner\\audit.jsonl）。
+            path_registry: 路径会话反查注册表（可选，默认新建）。
         """
         self._protected_dirs: set = get_protected_directories()
         self._protected_extensions: set = get_protected_extensions_in_windows()
         self._protected_files: set = get_protected_files()
+        # 与扫描器一致：聊天记录数据库等模式在任何清理路径下都永久锁定
+        self._protected_patterns: list = get_protected_system_files_pattern()
         self._large_file_threshold = large_file_threshold
         self._quarantine = quarantine or Quarantine()
+        self._audit = audit_log or AuditLog()
+        # 只有经过标准化且通过保护规则的路径才允许进入删除管线
+        # 注意：validator 的语义是「True=允许」；_is_protected 是「True=保护」，需取反
+        self._paths = path_registry or PathRegistry(
+            validator=lambda p: not self._is_protected(p))
         self._lock = threading.Lock()
         self._is_cleaning: bool = False
         self._progress_callback: Optional[Callable[[int, int, str], None]] = None
@@ -127,6 +141,12 @@ class Cleaner:
         if norm_path in self._protected_files:
             logger.debug("文件在系统关键文件保护列表中: %s", file_path)
             return True
+
+        filename_lower = os.path.basename(file_path).lower()
+        for pattern in self._protected_patterns:
+            if fnmatch.fnmatch(filename_lower, pattern.lower()):
+                logger.debug("文件匹配永久锁定模式 %s: %s", pattern, file_path)
+                return True
 
         for protected_dir in self._protected_dirs:
             if is_sub_path(file_path, protected_dir):
@@ -183,6 +203,27 @@ class Cleaner:
 
     def _safe_delete_file(self, file_path: str, dry_run: bool = False,
                            use_quarantine: bool = True, category: str = "") -> Tuple[bool, int, Optional[str]]:
+        """带会话反查 + 审计的安全删除入口（伪造路径一律拒绝）。"""
+        if not self._paths.validate(file_path):
+            self._audit.record("delete_file", file_path, "rejected",
+                               "路径未通过会话反查校验" + (f" | {category}" if category else ""))
+            return False, 0, None
+        ok, freed, qid = self._safe_delete_file_impl(
+            file_path, dry_run, use_quarantine, category)
+        if dry_run:
+            result = "simulated"
+        elif qid:
+            result = "quarantined"
+        elif ok:
+            result = "deleted"
+        else:
+            result = "skipped"
+        self._audit.record("delete_file", file_path, result,
+                           category + (f" | qid={qid}" if qid else ""))
+        return ok, freed, qid
+
+    def _safe_delete_file_impl(self, file_path: str, dry_run: bool = False,
+                                use_quarantine: bool = True, category: str = "") -> Tuple[bool, int, Optional[str]]:
         """安全删除单个文件。隔离模式开启且非模拟时，移入隔离区而非永久删除。
 
         Returns:
@@ -259,6 +300,27 @@ class Cleaner:
 
     def _safe_delete_dir(self, dir_path: str, dry_run: bool = False,
                           use_quarantine: bool = True, category: str = "") -> Tuple[bool, int, Optional[str]]:
+        """带会话反查 + 审计的整目录删除入口。"""
+        if not self._paths.validate(dir_path):
+            self._audit.record("delete_dir", dir_path, "rejected",
+                               "路径未通过会话反查校验" + (f" | {category}" if category else ""))
+            return False, 0, None
+        ok, freed, qid = self._safe_delete_dir_impl(
+            dir_path, dry_run, use_quarantine, category)
+        if dry_run:
+            result = "simulated"
+        elif qid:
+            result = "quarantined"
+        elif ok:
+            result = "deleted"
+        else:
+            result = "skipped"
+        self._audit.record("delete_dir", dir_path, result,
+                           category + (f" | qid={qid}" if qid else ""))
+        return ok, freed, qid
+
+    def _safe_delete_dir_impl(self, dir_path: str, dry_run: bool = False,
+                               use_quarantine: bool = True, category: str = "") -> Tuple[bool, int, Optional[str]]:
         """安全删除整个目录（含子目录与文件）。清理后等效于"清空"该目录。
 
         隔离模式开启且非模拟时，整目录移入隔离区（可一键恢复），

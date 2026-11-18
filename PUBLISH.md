@@ -7,9 +7,10 @@
 ccleaner/
 ├── SKILL.md            # 技能清单（frontmatter）+ 使用与安全说明
 ├── ccleaner_cli.py     # headless 入口，所有命令支持 --json
-├── engine/             # 无 GUI 依赖核心引擎（scanner/cleaner/config/utils/quarantine/analyzer）
-├── gui.py / main.py    # 图形界面（已修复深度清理确认弹窗过长 bug）
-├── scanner/cleaner/config/utils/quarantine/analyzer/systemtools/report.py  # GUI 依赖模块
+├── engine/             # 无 GUI 依赖核心引擎（scanner/cleaner/config/utils/quarantine/
+│                       #   analyzer/systemtools/health/audit）
+├── gui.py / main.py    # 图形界面（含 v3.4 健康评分/社交四级风险/瘦身向导）
+├── scanner/cleaner/config/utils/quarantine/analyzer/systemtools/report/health/audit.py  # GUI 依赖
 ├── app_icon.ico/png    # 应用图标
 ├── requirements.txt    # GUI 侧依赖：customtkinter / psutil / Pillow（headless 纯标准库）
 ├── README.md           # 项目说明
@@ -25,7 +26,10 @@ ccleaner/
 
 ## 安全红线（上架后也生效）
 - headless 默认只读 + 隔离 + 需确认；绝不静默删除。
-- 隔离目录：`%LOCALAPPDATA%\CCleaner\quarantine\`（可一键恢复）。
+- 隔离目录：默认非系统盘 `X:\CCleaner_Quarantine`（可用 `CCLEANER_QUARANTINE` 覆盖），
+  用 Win32 MoveFileExW 跨卷移动，真正释放 C 盘空间；全部可一键恢复。
+- 聊天记录库（Msg*.db/MM.sqlite）永久锁定，四级风险中「谨慎」「锁定」默认不勾。
+- 会话反查拒绝伪造路径 + audit.jsonl 审计日志；注册表清理前强制导出 .reg 备份。
 - 系统级清理（WinSxS/还原点/休眠/Windows.old）仅 GUI 管理员手动开启，
   不进 headless 无人值守流程。
 - GUI 深度清理确认弹窗已修复：长清单可滚动、确定/取消按钮固定底部常驻，
@@ -35,5 +39,8 @@ ccleaner/
 ```bat
 python ccleaner_cli.py scan --json    :: 只读扫描，看可回收空间（headless，纯标准库）
 python ccleaner_cli.py analyze --json :: 分析 C 盘占用
+python ccleaner_cli.py health --json  :: 11 因素健康度评分（只读）
+python ccleaner_cli.py duplicates --json :: 三级哈希重复文件报告（只读）
+python -m unittest test_v3 test_v34 -v :: 46 项回归测试
 python main.py                       :: 启动图形界面（需先 pip install -r requirements.txt）
 ```

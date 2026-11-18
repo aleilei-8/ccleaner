@@ -18,6 +18,9 @@ config/utils/quarantine/analyzer，无 GUI 依赖，可无界面运行）。
   scan              扫描安全类别可清理项，汇报数量与大小
   clean             实际清理（需 --yes）；默认隔离模式，可恢复
   analyze           只读分析 C 盘顶级目录占用（不删任何东西）
+  health            11 因素健康度评分（100 分制 + 五档 + 针对性建议，只读）
+  duplicates        三级哈希查找重复文件（只读，仅报告不删除）
+  migrate-app       软件数据目录迁移：移到其他盘 + 目录联接回填（需管理员）
   open-gui          启动 CCleaner 图形界面（交互式，需 CCLEANER_HOME 或项目路径）
 
 所有命令支持 --json 输出结构化结果，方便 Agent 解析。
@@ -202,6 +205,86 @@ def cmd_analyze(args):
     return 0
 
 
+def cmd_health(args):
+    """只读健康度评分：11 因素加权 + 五档等级 + 针对性建议。"""
+    require_windows()
+    from health import compute_health
+    _, Scanner, _, _ = _modules()
+    total, used, free = disk_usage(args.drive)
+    used_pct = used / total * 100 if total else 0
+    # health 模型要的是"可用率"，disk_usage 得到的是"已用率"
+    ctx = {"free_percent": 100.0 - used_pct, "free_bytes": free, "total_bytes": total}
+    if not args.no_scan:
+        results = Scanner().scan_categories(safe_category_names())
+
+        def sum_of(*keys):
+            return sum(sc.total_size for n, sc in results.items() if any(k in n for k in keys))
+
+        ctx["junk_bytes"] = sum_of("缓存", "临时", "垃圾", "残留", "日志", "转储", "清扫")
+        ctx["social_bytes"] = sum_of("微信", "QQ", "钉钉", "企业微信", "飞书", "社交")
+        ctx["backlog_bytes"] = sum_of("更新", "升级", "传递优化")
+        ctx["releasable_sys_bytes"] = sum_of("休眠", "还原点", "Windows.old")
+        ctx["_scanned_categories"] = len(results)
+    rep = compute_health(ctx)
+    if args.json:
+        print(json.dumps({
+            "score": rep.score, "grade": rep.grade, "color": rep.color,
+            "advices": rep.advices,
+            "factors": [{"name": f.name, "weight": f.weight, "score": f.score,
+                         "weighted": f.weighted, "detail": f.detail} for f in rep.factors],
+        }, ensure_ascii=False, indent=1))
+    else:
+        print(f"健康度：{rep.score}/100（{rep.grade}）")
+        for f in rep.factors:
+            print(f"  {f.name:<16} 权重{f.weight:>2}  得分 {f.score:>5.1f}  {f.detail}")
+        print("建议：")
+        for a in rep.advices:
+            print(f"  • {a}")
+    return 0
+
+
+def cmd_duplicates(args):
+    """三级哈希重复文件检测（只读，仅报告，绝不删除）。"""
+    require_windows()
+    from utils import find_duplicate_files, format_size
+    paths = args.paths or [
+        os.path.join(os.environ.get("USERPROFILE", "C:\\"), "Documents"),
+        os.path.join(os.environ.get("USERPROFILE", "C:\\"), "Downloads"),
+        os.path.join(os.environ.get("USERPROFILE", "C:\\"), "Desktop"),
+    ]
+    paths = [p for p in paths if os.path.isdir(p)]
+    groups = find_duplicate_files(paths, min_size_mb=args.min_size_mb)
+    rows = []
+    for digest, files in sorted(groups.items(),
+                                key=lambda kv: os.path.getsize(kv[1][0]) * (len(kv[1]) - 1),
+                                reverse=True):
+        size = os.path.getsize(files[0]) if os.path.exists(files[0]) else 0
+        rows.append({"sha256": digest[:16], "size": size, "count": len(files),
+                     "wasted": size * (len(files) - 1), "files": files})
+    if args.json:
+        print(json.dumps({"groups": rows,
+                          "total_wasted": sum(r["wasted"] for r in rows)}, ensure_ascii=False))
+    else:
+        print(f"找到 {len(rows)} 组重复文件，可省约 "
+              f"{format_size(sum(r['wasted'] for r in rows))}（只读报告，未删除任何文件）：")
+        for r in rows[:20]:
+            print(f"  {format_size(r['size'])} × {r['count']}  {r['files'][0]}")
+        if len(rows) > 20:
+            print(f"  ... 另有 {len(rows) - 20} 组，使用 --json 获取完整清单")
+    return 0
+
+
+def cmd_migrate_app(args):
+    """软件数据目录迁移（移动到其他盘 + 目录联接回填，失败自动回滚）。"""
+    require_windows()
+    from systemtools import move_dir_to_drive_with_junction
+    ok, new_path, msg = move_dir_to_drive_with_junction(args.src, args.drive)
+    result = {"ok": ok, "source": args.src, "dest": new_path, "message": msg}
+    print(json.dumps(result, ensure_ascii=False) if args.json else
+          ("✓ " if ok else "✗ ") + msg + ((" → " + new_path) if new_path else ""))
+    return 0 if ok else 1
+
+
 def cmd_open_gui(args):
     require_windows()
     # 优先使用技能包内自带的 GUI（已随技能合并，最可靠）
@@ -233,7 +316,7 @@ def main():
     p = argparse.ArgumentParser(
         prog="ccleaner", description="CCleaner headless CLI — 安全 C 盘清理与磁盘分析")
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("status", "scan", "clean", "analyze", "open-gui"):
+    for name in ("status", "scan", "clean", "analyze", "health", "open-gui"):
         sp = sub.add_parser(name)
         sp.add_argument("--drive", default="C:")
         sp.add_argument("--json", action="store_true", help="输出 JSON（便于 Agent 解析）")
@@ -241,10 +324,22 @@ def main():
             sp.add_argument("--yes", action="store_true", help="实际执行清理（否则仅模拟）")
             sp.add_argument("--purge", action="store_true",
                             help="永久删除而非隔离（不推荐无人值守使用）")
+        if name == "health":
+            sp.add_argument("--no-scan", action="store_true",
+                            help="跳过垃圾扫描，仅按盘符数据评分（更快）")
+    sp = sub.add_parser("duplicates")
+    sp.add_argument("paths", nargs="*", help="要扫描的目录（默认 文档/下载/桌面）")
+    sp.add_argument("--min-size-mb", type=int, default=10, help="最小文件大小 MB（默认 10）")
+    sp.add_argument("--json", action="store_true", help="输出 JSON")
+    sp = sub.add_parser("migrate-app")
+    sp.add_argument("src", help="要迁移的软件数据目录（绝对路径）")
+    sp.add_argument("--drive", default="D:\\", help="目标盘符（默认 D:\\）")
+    sp.add_argument("--json", action="store_true", help="输出 JSON")
     args = p.parse_args()
     dispatch = {
         "status": cmd_status, "scan": cmd_scan, "clean": cmd_clean,
-        "analyze": cmd_analyze, "open-gui": cmd_open_gui,
+        "analyze": cmd_analyze, "health": cmd_health, "duplicates": cmd_duplicates,
+        "migrate-app": cmd_migrate_app, "open-gui": cmd_open_gui,
     }
     return dispatch[args.cmd](args)
 

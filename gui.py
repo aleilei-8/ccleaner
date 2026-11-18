@@ -28,8 +28,11 @@ from systemtools import (
     get_installed_programs, get_startup_items, set_startup_enabled,
     uninstall_program, find_registry_residuals, delete_registry_residual,
     create_task_scheduler, remove_task_scheduler, move_file_to_drive,
+    move_dir_to_drive_with_junction,
 )
 from report import generate_clean_report
+from health import compute_health
+from utils import get_all_drives
 
 logger = logging.getLogger(__name__)
 
@@ -472,7 +475,8 @@ class CleanerGUI(ctk.CTk):
             health, text="--", font=ctk.CTkFont(size=32, weight="bold"), text_color="#e6f0ff")
         self._health_label.pack(padx=16, pady=(8, 0))
         self._health_desc = ctk.CTkLabel(
-            health, text="扫描后评估", text_color=self.SUBTEXT, font=ctk.CTkFont(size=11))
+            health, text="扫描后评估", text_color=self.SUBTEXT, font=ctk.CTkFont(size=11),
+            wraplength=380, justify="left")
         self._health_desc.pack(padx=16, pady=(2, 14))
 
         qa = self._card(mid, "快捷操作")
@@ -488,6 +492,10 @@ class CleanerGUI(ctk.CTk):
         ctk.CTkButton(
             qa, text="📊 空间分析", command=lambda: self._show_view("C盘分析"),
             fg_color=self.COLOR_BG_FRAME, width=150, height=36,
+        ).pack(anchor="w", padx=16, pady=(0, 6))
+        ctk.CTkButton(
+            qa, text="🪄 C盘瘦身向导", command=self._on_slim_wizard,
+            fg_color="#3f51b5", width=150, height=36,
         ).pack(anchor="w", padx=16, pady=(0, 14))
 
         tip = self._card(v, "使用建议")
@@ -519,13 +527,84 @@ class CleanerGUI(ctk.CTk):
             logger.error("刷新仪表盘失败: %s", e)
 
     def _compute_health(self, pct, free_bytes):
-        if pct >= 95:
-            return (28, "磁盘极度紧张，请立即清理", self.COLOR_DANGER)
-        if pct >= 85:
-            return (55, "空间偏紧，建议尽快清理", self.COLOR_WARNING)
-        if pct >= 70:
-            return (78, "空间正常，可定期优化", "#9fd8ff")
-        return (93, "空间充足，状态良好", self.COLOR_SUCCESS)
+        """11 因素健康度评分（借鉴 GrClean 模型，本地化为 CCleaner 可采集数据）。"""
+        total, used, free = get_disk_usage("C:\\")
+        ctx = {
+            # pct 是"已用率"，health 模型要的是"可用率"
+            "free_percent": 100.0 - pct,
+            "free_bytes": free_bytes,
+            "total_bytes": total,
+            "startup_count": getattr(self, "_startup_count", 8),
+            "registry_count": getattr(self, "_registry_count", 60),
+        }
+        if self._scan_results:
+            cats = self._scan_results
+
+            def total_of(*keywords):
+                return sum(r.total_size for n, r in cats.items()
+                           if any(k in n for k in keywords))
+
+            ctx["junk_bytes"] = total_of("缓存", "临时", "垃圾", "残留", "日志", "转储", "清扫")
+            ctx["social_bytes"] = total_of("微信", "QQ", "钉钉", "企业微信", "飞书",
+                                            "微博", "抖音", "陌陌", "Soul", "社交")
+            ctx["backlog_bytes"] = total_of("更新", "升级", "传递优化")
+            ctx["releasable_sys_bytes"] = total_of("休眠", "还原点", "Windows.old")
+
+        report = compute_health(ctx)
+        self._health_report = report
+        advice = report.advices[0] if report.advices else report.grade
+        return (report.score, f"{report.grade} · {advice}", report.color)
+
+    def _on_slim_wizard(self):
+        """C 盘瘦身向导：聚合所有可释放项，给出一键可释放总量预估。"""
+        if not self._scan_results:
+            dlg = ConfirmDialog(
+                self, "C盘瘦身向导",
+                "尚未扫描，无法估算可释放空间。\n是否先执行一次快速扫描？",
+                confirm_text="开始扫描", cancel_text="稍后")
+            if dlg.result:
+                self._wizard_pending = True
+                self._show_view("清理")
+                self._on_scan()
+            return
+
+        report = getattr(self, "_health_report", None) or compute_health({})
+        lines = [
+            f"健康评分：{report.score} / 100（{report.grade}）",
+            "",
+            "【一键可释放空间预估】",
+        ]
+        total = 0
+        for name, cat in sorted(self._scan_results.items(),
+                                key=lambda kv: kv[1].total_size, reverse=True):
+            if cat.total_size <= 0:
+                continue
+            tier = get_default_categories().get(name, {}).get("social_tier", "")
+            mark = {"safe": "①安全", "advice": "②建议",
+                    "caution": "③谨慎", "locked": "④锁定"}.get(tier, "")
+            lines.append(f"  • {name}{('（' + mark + '）') if mark else ''}: {format_size(cat.total_size)}")
+            if tier not in ("locked", "caution"):
+                total += cat.total_size
+        lines += [
+            "",
+            f"合计可安全释放：约 {format_size(total)}",
+            "",
+            "【重点建议】",
+        ]
+        for a in report.advices[:4]:
+            lines.append(f"  • {a}")
+        lines += [
+            "",
+            "说明：向导只做预估与勾选建议；实际清理继续走「确认清单 → 隔离区 → 可一键还原」流程，",
+            "不会永久删除任何文件；聊天记录数据库永久锁定，不参与任何清理。",
+        ]
+        dlg = ConfirmDialog(
+            self, "C盘瘦身向导", "\n".join(lines),
+            confirm_text="按建议清理", cancel_text="稍后处理")
+        if dlg.result:
+            self._select_safe_only()
+            self._show_view("清理")
+            self._on_clean()
 
     def _draw_donut(self, canvas, percent):
         canvas.delete("all")
@@ -641,6 +720,11 @@ class CleanerGUI(ctk.CTk):
                 target_str = (target_str + " | ⚠需管理员") if target_str else "⚠需管理员"
             if cfg.get("risk_level") == "high":
                 target_str = (target_str + " | 高危") if target_str else "高危"
+            tier = cfg.get("social_tier")
+            tier_map = {"safe": "①放心清", "advice": "②建议清",
+                        "caution": "③看清再清", "locked": "④🔒永久锁定"}
+            if tier in tier_map:
+                target_str = (target_str + " | " + tier_map[tier]) if target_str else tier_map[tier]
 
             row = ctk.CTkFrame(self._list_frame, fg_color="transparent")
             row.pack(fill="x", padx=6, pady=2)
@@ -720,7 +804,10 @@ class CleanerGUI(ctk.CTk):
         if self._current_view == "概览":
             self._refresh_dashboard()
 
-        if self._smart_clean_pending:
+        if getattr(self, "_wizard_pending", False):
+            self._wizard_pending = False
+            self._on_slim_wizard()
+        elif self._smart_clean_pending:
             self._smart_clean_pending = False
             self._select_safe_only()
             self._show_view("清理")
@@ -730,7 +817,11 @@ class CleanerGUI(ctk.CTk):
         cats = get_default_categories()
         for name, var in self._category_vars.items():
             cfg = cats.get(name, {})
-            safe = (not cfg.get("requires_admin")) and (cfg.get("risk_level") != "high")
+            tier = cfg.get("social_tier")
+            # 智能清理只勾选「放心清」与普通安全类别；建议/谨慎/锁定一律留给用户自行确认
+            safe = ((not cfg.get("requires_admin"))
+                    and (cfg.get("risk_level") != "high")
+                    and tier not in ("advice", "caution", "locked"))
             var.set(safe)
 
     def _on_clean(self):
@@ -916,6 +1007,10 @@ class CleanerGUI(ctk.CTk):
             row2, text="🚀 开始迁移", command=self._migrate_selected,
             fg_color=self.COLOR_ACCENT, width=140, height=34,
         ).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(
+            row2, text="🔗 软件数据迁移", command=self._choose_app_dir,
+            fg_color="#3f51b5", width=150, height=34,
+        ).pack(side="left", padx=8)
         self._migrate_status = ctk.CTkLabel(
             row2, text="", font=ctk.CTkFont(size=11), text_color="#9be7a0")
         self._migrate_status.pack(side="left", padx=8)
@@ -974,6 +1069,40 @@ class CleanerGUI(ctk.CTk):
             self.after(0, lambda: self._set_migrate_status(
                 f"迁移失败：{msg}", error=True))
             self._log(f"迁移失败：{path}（{msg}）")
+
+    def _choose_app_dir(self):
+        """软件数据整目录迁移：移动到其他盘 + 目录联接回填，软件无感知。"""
+        src = filedialog.askdirectory(title="选择要迁移的软件数据目录（如微信/QQ 文件目录）")
+        if not src:
+            return
+        dest = self._migrate_drive_var.get().strip() or "D:\\"
+        dlg = ConfirmDialog(
+            self, "软件数据迁移",
+            f"源目录：{src}\n目标盘：{dest}\n\n"
+            "将把整个目录移动到目标盘，并在原路径建立目录联接（mklink /J）回填，\n"
+            "软件仍按原路径读写、无需重新配置。\n\n"
+            "• 目标盘空间需大于源目录 1.2 倍；\n"
+            "• 建立链接通常需要管理员权限；\n"
+            "• 任一步失败会自动回滚，不会留下半迁移状态；\n"
+            "• 全程为移动语义，不永久删除文件。",
+            confirm_text="开始迁移", cancel_text="取消")
+        if not dlg.result:
+            return
+        self._set_migrate_status(f"软件数据迁移中：{os.path.basename(src)} → {dest} …", error=False)
+        threading.Thread(target=lambda: self._do_app_migrate(src, dest), daemon=True).start()
+
+    def _do_app_migrate(self, src, dest):
+        try:
+            ok, new_path, msg = move_dir_to_drive_with_junction(src, dest)
+        except Exception as e:
+            ok, new_path, msg = False, None, f"迁移异常：{e}"
+        if ok:
+            self.after(0, lambda: self._set_migrate_status(
+                f"✓ {msg}：{new_path}", error=False))
+            self._log(f"软件数据迁移成功：{src} → {new_path}")
+        else:
+            self.after(0, lambda: self._set_migrate_status(f"迁移失败：{msg}", error=True))
+            self._log(f"软件数据迁移失败：{src}（{msg}）")
 
     def _set_migrate_status(self, text: str, error: bool = False):
         try:
@@ -1061,6 +1190,8 @@ class CleanerGUI(ctk.CTk):
     def _on_load_startup(self):
         self._clear_manage()
         items = get_startup_items()
+        self._startup_count = len(items)
+        self._refresh_dashboard()
         ctk.CTkLabel(self._manage_frame, text=f"启动项（{len(items)} 个）— 禁用可加快开机（可恢复）",
                      font=ctk.CTkFont(size=13, weight="bold"), text_color="#9fd8ff").pack(anchor="w", padx=10, pady=6)
         for item in items:
@@ -1110,6 +1241,8 @@ class CleanerGUI(ctk.CTk):
     def _on_load_registry(self):
         self._clear_manage()
         residuals = find_registry_residuals()
+        self._registry_count = len(residuals)
+        self._refresh_dashboard()
         ctk.CTkLabel(self._manage_frame, text=f"注册表残留（{len(residuals)} 个）— 指向不存在的卸载程序，删除需确认",
                      font=ctk.CTkFont(size=13, weight="bold"), text_color="#9fd8ff").pack(anchor="w", padx=10, pady=6)
         if not residuals:
@@ -1124,13 +1257,16 @@ class CleanerGUI(ctk.CTk):
                           command=lambda r=res: self._del_registry(r)).pack(side="right", padx=4)
 
     def _del_registry(self, res):
-        if not self._confirm(f"确认删除注册表项？\n{res.key_path}\n\n此操作不可撤销！"):
+        if not self._confirm(
+                f"确认删除注册表项？\n{res.key_path}\n\n"
+                "删除前会自动导出 .reg 备份到 %LOCALAPPDATA%\\CCleaner\\registry_backups，"
+                "备份失败则不会删除。"):
             return
         if delete_registry_residual(res):
-            self._log(f"已删除注册表残留：{res.key_path}")
+            self._log(f"已删除注册表残留（已先导出 .reg 备份）：{res.key_path}")
             self._on_load_registry()
         else:
-            self._log("删除失败（可能需要管理员权限）")
+            self._log("删除失败（备份失败或权限不足）")
 
     def _clear_manage(self):
         for w in list(self._manage_frame.winfo_children()):

@@ -16,6 +16,8 @@ import sys
 import json
 import time
 import shutil
+import ctypes
+from ctypes import wintypes
 import logging
 import threading
 import uuid
@@ -23,9 +25,63 @@ from typing import Dict, List, Optional, Callable
 
 logger = logging.getLogger(__name__)
 
+# Win32 原生跨卷移动：不经过 Python 的删除调用，既能跨盘又真正释放系统盘空间
+_kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+_MoveFileExW = _kernel32.MoveFileExW
+_MoveFileExW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD]
+_MoveFileExW.restype = wintypes.BOOL
+MOVE_FLAGS = 0x1 | 0x2 | 0x8  # REPLACE_EXISTING | COPY_ALLOWED(跨卷) | WRITE_THROUGH
+
+
+def _long_path(path: str) -> str:
+    """长路径支持：\\?\\ 前缀可绕过 MAX_PATH 260 限制。"""
+    path = os.path.abspath(path)
+    if path.startswith("\\\\?\\"):
+        return path
+    return "\\\\?\\" + path
+
+
+def _fixed_drives() -> List[str]:
+    """所有固定磁盘盘符（跳过光驱/网络盘/可移动盘）。"""
+    out = []
+    try:
+        mask = ctypes.windll.kernel32.GetLogicalDrives()
+        for i in range(26):
+            if not (mask & (1 << i)):
+                continue
+            drive = f"{chr(ord('A') + i)}:\\"
+            if ctypes.windll.kernel32.GetDriveTypeW(ctypes.c_wchar_p(drive)) == 3:
+                out.append(drive)
+    except (OSError, AttributeError):
+        pass
+    return out
+
 
 def default_base_dir() -> str:
-    """隔离区默认根目录：%LOCALAPPDATA%/CCleaner/quarantine。"""
+    """隔离区默认根目录：优先非系统盘的固定磁盘，真正释放 C 盘空间。
+
+    优先级：
+      1. 环境变量 CCLEANER_QUARANTINE（用户显式指定）
+      2. 第一个可用且剩余 >=2GB 的非系统固定盘 -> X:\\CCleaner_Quarantine
+      3. 回退 %LOCALAPPDATA%\\CCleaner\\quarantine（同盘，不释放空间）
+    """
+    env = os.environ.get("CCLEANER_QUARANTINE")
+    if env:
+        return env
+    system = (os.environ.get("SystemDrive") or "C:").rstrip("\\").upper()
+    for drive in _fixed_drives():
+        if drive[:2].upper() == system:
+            continue
+        try:
+            free = ctypes.c_ulonglong(0)
+            total = ctypes.c_ulonglong(0)
+            ok = ctypes.windll.kernel32.GetDiskFreeSpaceExW(
+                ctypes.c_wchar_p(drive), ctypes.pointer(free),
+                ctypes.pointer(total), None)
+            if ok and free.value >= 2 * 1024 ** 3:
+                return os.path.join(drive, "CCleaner_Quarantine")
+        except (OSError, AttributeError):
+            continue
     base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~/.local/share")
     return os.path.join(base, "CCleaner", "quarantine")
 
@@ -56,6 +112,20 @@ class Quarantine:
             logger.warning("隔离区目录创建失败 %s: %s", self.base, e)
 
     def _real_move(self, src: str, dst: str) -> None:
+        """跨卷移动实现：Win32 MoveFileExW 优先，失败才回退 shutil.move。
+
+        使用原生移动语义而不是「复制 + 删除」，因此不会触发任何删除调用，
+        同时跨盘移动会真正释放源盘空间（同盘 shutil.move 只是搬家）。
+        """
+        last_error = 0
+        for src_variant in (_long_path(src), src):
+            ctypes.set_last_error(0)
+            if _MoveFileExW(src_variant, _long_path(dst), MOVE_FLAGS):
+                return
+            last_error = ctypes.get_last_error()
+            if last_error not in (2, 3, 206):  # 找不到文件/路径过长 -> 换另一种路径重试
+                break
+        logger.debug("MoveFileExW 失败(winerror=%s)，回退 shutil.move: %s", last_error, src)
         shutil.move(src, dst)
 
     def _real_remove(self, path: str) -> None:

@@ -9,10 +9,11 @@ description: >-
 一个把"C 盘满了 → 安全清理"这套固定动作封装成可一句话调用的技能。基于独立的
 CCleaner 桌面项目（Python + CustomTkinter）。本技能包**同时内置**：
 
-- **无界面(headless)引擎** `engine/`（scanner/cleaner/config/utils/quarantine/analyzer），
-  可直接在 WorkBuddy 任务环境里运行，无需打开 GUI；
+- **无界面(headless)引擎** `engine/`（scanner/cleaner/config/utils/quarantine/analyzer/
+  systemtools/health/audit），可直接在 WorkBuddy 任务环境里运行，无需打开 GUI；
 - **完整图形界面** `gui.py` / `main.py`（及其依赖模块 scanner/cleaner/config/utils/
-  quarantine/analyzer/systemtools/report），支持交互式深度清理、恢复站、分析迁移等。
+  quarantine/analyzer/systemtools/report/health/audit），支持交互式深度清理、恢复站、
+  分析迁移、健康度评分、社交缓存专清、C盘瘦身向导等。
 
 GUI 已修复「深度清理确认弹窗过长导致确定按钮点不到」的问题（长清单可滚动、按钮固定底部）。
 
@@ -35,6 +36,13 @@ GUI 已修复「深度清理确认弹窗过长导致确定按钮点不到」的�
 3. **不确认不删除**：`clean` 必须显式 `--yes` 才真正执行；否则只做 dry-run 汇报。
 4. **硬保护黑名单**（引擎内置，不可绕过）：System32/SysWOW64、Program Files、
    Windows 核心文件(.dll/.sys/.exe)、引导文件、注册表、被进程占用的文件、>4GB 大文件。
+5. **聊天记录永久锁定**（v3.4）：`Msg*.db` / `MM.sqlite` 等社交聊天记录库在扫描与清理
+   两条管线中都被写死为不可选、不可删，用户没有任何删除入口。
+6. **会话反查 + 审计日志**（v3.4）：删除入口只接受经校验的绝对路径（伪造路径直接拒绝），
+   每次动作写 `%LOCALAPPDATA%/CCleaner/audit.jsonl`（时间/动作/路径/结果）；注册表清理
+   前强制导出 .reg 备份，备份失败则拒绝删除。
+7. **隔离区跨盘**（v3.4）：默认隔离区优先放在非系统盘（`X:\CCleaner_Quarantine`），
+   用 Win32 `MoveFileExW` 跨卷移动，**真正释放 C 盘空间**（同盘隔离只是搬家，不释放）。
 
 ## 怎么调用（headless CLI）
 技能目录下的 `ccleaner_cli.py` 是入口，所有命令支持 `--json`（便于 Agent 解析）：
@@ -52,7 +60,16 @@ python ccleaner_cli.py clean --yes
 # 4) 只读分析 C 盘顶级目录占用（不删任何东西）
 python ccleaner_cli.py analyze
 
-# 5) 启动图形界面交互清理（技能包已内置 GUI，直接运行即可）
+# 5) 11 因素健康度评分 + 五档等级 + 针对性建议（只读）
+python ccleaner_cli.py health --json
+
+# 6) 三级哈希查找重复文件（只读，仅报告不删除）
+python ccleaner_cli.py duplicates --min-size-mb 100
+
+# 7) 软件数据目录迁移：移到其他盘 + 目录联接回填（需管理员，失败自动回滚）
+python ccleaner_cli.py migrate-app "C:\Users\<user>\Documents\WeChat Files" --drive D:
+
+# 8) 启动图形界面交互清理（技能包已内置 GUI，直接运行即可）
 python main.py
 #    也可经 CLI 启动（会优先使用技能包内自带的 GUI）：python ccleaner_cli.py open-gui
 ```
@@ -78,7 +95,8 @@ python main.py
 ccleaner/
 ├── SKILL.md            # 技能清单（frontmatter name/description）+ 使用与安全说明
 ├── ccleaner_cli.py     # headless 入口，所有命令支持 --json（只读+隔离+需确认）
-├── engine/             # 无 GUI 依赖的核心引擎（scanner/cleaner/config/utils/quarantine/analyzer）
+├── engine/             # 无 GUI 依赖的核心引擎（scanner/cleaner/config/utils/quarantine/
+│                       #   analyzer/systemtools/health/audit）
 ├── gui.py / main.py    # 图形界面（已修复深度清理确认弹窗过长 bug）
 ├── scanner/cleaner/config/utils/quarantine/analyzer/systemtools/report.py  # GUI 依赖模块
 ├── app_icon.ico/png    # 应用图标
@@ -98,6 +116,20 @@ ccleaner/
 > 系统级清理（WinSxS/还原点/休眠文件/Windows.old），请在 GUI 中以管理员手动开启，
 > 不要在无人值守的 headless 流程里自动跑。
 
+## v3.4 新能力（借鉴 GrClean / optimizerDuck 的干货）
+- **11 因素健康度评分**：100 分制 + 优秀/良好/一般/较差/危险五档 + 针对性建议；
+  权重最高是系统盘剩余空间（28 分），其次是垃圾体积（12）与磁盘健康（11）。
+  GUI 概览卡片与 `health` 命令均可查看。
+- **社交缓存四级风险专清**：①安全临时缓存（默认勾）②建议图片/视频（默认不勾）
+  ③谨慎传输文件（默认不勾）④聊天记录库（**永久锁定**）；支持 `%DRIVES%` 跨盘自动搜寻，
+  微信/QQ/企业微信/飞书/钉钉等改盘安装也能找到。
+- **C盘瘦身向导**：聚合所有可释放项给出总量预估，并联动健康评分给出建议；
+  实际清理仍走确认清单 + 隔离区，零永久删除。
+- **重复文件三级哈希**：大小分组 → 首尾 4KB 快分桶 → SHA-256 全量校验，速度快且零误判。
+- **软件数据迁移 mklink /J**：目标盘空间校验（>源 1.2 倍）→ 跨卷移动 → 原路径目录联接回填
+  → 链接校验 → 失败自动回滚；软件无需改配置。
+- **安全三件套**：审计日志 audit.jsonl、会话反查（伪造路径拒绝）、注册表清理前 .reg 备份。
+
 ## 最近修复（v3.3.1）
 - 深度清理 / 系统清理的确认弹窗（`gui.py` 的 `ConfirmDialog`）原本用原生
   `messagebox.askyesno`，类别过多（如 41 类）时弹窗被撑到超出屏幕、底部「确定」按钮
@@ -109,5 +141,5 @@ ccleaner/
 - **主动巡检自动化**：在 WorkBuddy 建一个每日/每周一次的自动化，运行
   `ccleaner_cli.py status --json`，当使用率 ≥ 阈值时通知用户并建议调用本技能；
   **不要**让自动化自动删除，只做监测+提醒。
-- **恢复站管理**：隔离文件在 `%LOCALAPPDATA%/CCleaner/quarantine`，可用原项目 GUI
-  的"恢复站"Tab 还原或永久清除。
+- **恢复站管理**：隔离文件默认在非系统盘 `X:\CCleaner_Quarantine`（可用环境变量
+  `CCLEANER_QUARANTINE` 覆盖），用 GUI 的"恢复站"Tab 还原或永久清除。

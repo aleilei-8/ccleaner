@@ -48,6 +48,8 @@ def get_default_categories() -> Dict[str, Dict]:
             "scan_mode": "deep | shallow",          # 扫描模式
             "tab": "quick | deep",                   # 所属 Tab 页
             "default_enabled": true/false,           # 默认是否勾选（风险类默认关）
+            "social_tier": "safe|advice|caution|locked",  # 社交缓存四级风险（可选）
+            "locked_patterns": ["Msg*.db"],          # 永久锁定、绝不可删的文件模式（可选）
         }
     }
 
@@ -207,23 +209,104 @@ def get_default_categories() -> Dict[str, Dict]:
             "tab": "deep",
             "default_enabled": True,
         },
+        # ---- 社交缓存专清（四级风险：safe / advice / caution / locked）----
+        # 聊天记录数据库 Msg*.db 被 get_protected_system_files_pattern() 永久锁定，
+        # 扫描与清理两条管线都会跳过，用户没有任何删除入口。
         "微信 PC 缓存": {
-            "paths": ["%USERPROFILE%\\Documents\\WeChat Files"],
-            "description": "微信 PC 版临时缓存文件（仅删 .tmp/.cache，默认不勾选以防误删聊天文件）",
+            "paths": ["%USERPROFILE%\\Documents\\WeChat Files",
+                      "%DRIVES%\\WeChat Files",
+                      "%LOCALAPPDATA%\\Tencent\\WeChat\\Cache"],
+            "description": "①安全·微信临时缓存（.tmp/.cache，可重建；聊天记录库永久锁定）",
             "extensions": [".tmp", ".cache", ".temp", ".log"],
             "clean_target": "files",
             "scan_mode": "deep",
             "tab": "deep",
-            "default_enabled": False,
+            "default_enabled": True,
+            "social_tier": "safe",
+            "locked_patterns": ["Msg*.db", "MM.sqlite"],
         },
         "QQ 缓存": {
-            "paths": ["%USERPROFILE%\\Documents\\Tencent Files"],
-            "description": "QQ 接收的文件缓存（仅删 .tmp/.cache，默认不勾选）",
+            "paths": ["%USERPROFILE%\\Documents\\Tencent Files",
+                      "%DRIVES%\\Tencent Files",
+                      "%APPDATA%\\Tencent\\QQ\\Cache"],
+            "description": "①安全·QQ 临时缓存（.tmp/.cache；聊天记录库永久锁定）",
+            "extensions": [".tmp", ".cache", ".temp"],
+            "clean_target": "files",
+            "scan_mode": "deep",
+            "tab": "deep",
+            "default_enabled": True,
+            "social_tier": "safe",
+            "locked_patterns": ["Msg*.db", "MsgAttach"],
+        },
+        "企业微信缓存": {
+            "paths": ["%APPDATA%\\Tencent\\WECOM\\Cache", "%DRIVES%\\WXWork\\Cache"],
+            "description": "①安全·企业微信临时缓存（改盘自动搜寻）",
+            "extensions": [".tmp", ".cache", ".temp"],
+            "clean_target": "files",
+            "scan_mode": "deep",
+            "tab": "deep",
+            "default_enabled": True,
+            "social_tier": "safe",
+            "locked_patterns": ["Msg*.db"],
+        },
+        "飞书缓存": {
+            "paths": ["%APPDATA%\\Lark\\Cache", "%LOCALAPPDATA%\\Lark\\Cache"],
+            "description": "①安全·飞书临时缓存",
+            "extensions": [".tmp", ".cache", ".temp"],
+            "clean_target": "files",
+            "scan_mode": "deep",
+            "tab": "deep",
+            "default_enabled": True,
+            "social_tier": "safe",
+            "locked_patterns": ["Msg*.db"],
+        },
+        "微博/抖音/YY/陌陌/Soul 缓存": {
+            "paths": ["%APPDATA%\\Weibo", "%APPDATA%\\Douyin",
+                      "%APPDATA%\\YY", "%APPDATA%\\Momo", "%APPDATA%\\Soul"],
+            "description": "②建议·社交应用临时缓存（默认不勾，逐项确认）",
             "extensions": [".tmp", ".cache", ".temp"],
             "clean_target": "files",
             "scan_mode": "deep",
             "tab": "deep",
             "default_enabled": False,
+            "social_tier": "advice",
+            "locked_patterns": ["Msg*.db"],
+        },
+        "社交图片/视频缓存": {
+            "paths": ["%USERPROFILE%\\Documents\\WeChat Files",
+                      "%USERPROFILE%\\Documents\\Tencent Files"],
+            "description": "②建议·社交图片/视频缓存（可能仍有查看价值，默认不勾）",
+            "extensions": [".jpg", ".jpeg", ".png", ".gif", ".mp4"],
+            "clean_target": "files",
+            "scan_mode": "deep",
+            "tab": "deep",
+            "default_enabled": False,
+            "social_tier": "advice",
+            "locked_patterns": ["Msg*.db"],
+        },
+        "社交传输文件": {
+            "paths": ["%USERPROFILE%\\Documents\\WeChat Files",
+                      "%USERPROFILE%\\Documents\\Tencent Files"],
+            "description": "③谨慎·传输文件 FileRecv/Files（可能还要用，默认不勾）",
+            "extensions": [".zip", ".rar", ".7z", ".pdf", ".docx", ".xlsx"],
+            "clean_target": "files",
+            "scan_mode": "deep",
+            "tab": "deep",
+            "default_enabled": False,
+            "social_tier": "caution",
+            "locked_patterns": ["Msg*.db"],
+        },
+        "聊天记录数据库（永久锁定）": {
+            "paths": ["%USERPROFILE%\\Documents\\WeChat Files",
+                      "%USERPROFILE%\\Documents\\Tencent Files"],
+            "description": "④锁定·Msg*.db 聊天记录（隐私不可失，永不提供删除入口）",
+            "extensions": [".db"],
+            "clean_target": "files",
+            "scan_mode": "shallow",
+            "tab": "deep",
+            "default_enabled": False,
+            "social_tier": "locked",
+            "locked_patterns": ["Msg*.db", "MM.sqlite"],
         },
         "Office 最近文档缓存": {
             "paths": [
@@ -310,11 +393,13 @@ def get_default_categories() -> Dict[str, Dict]:
         },
         "钉钉缓存": {
             "paths": ["%LOCALAPPDATA%\\DingTalk\\Cache", "%APPDATA%\\DingTalk\\Cache"],
-            "description": "钉钉办公应用缓存数据",
+            "description": "①安全·钉钉办公应用缓存数据",
             "clean_target": "dir",
             "scan_mode": "deep",
             "tab": "deep",
             "default_enabled": True,
+            "social_tier": "safe",
+            "locked_patterns": ["Msg*.db"],
         },
 
         # ====================== 深度清理（开发环境缓存）======================
@@ -671,10 +756,16 @@ def get_protected_files() -> Set[str]:
 
 
 def get_protected_system_files_pattern() -> List[str]:
-    """受保护系统文件的文件名模式（通配符）。"""
+    """受保护文件的文件名模式（通配符）。
+
+    除系统关键文件外，还永久锁定社交软件的聊天记录数据库（Msg*.db 等）：
+    这是隐私红线，任何清理类别、任何模式（含 dry-run 以外）都不得触及。
+    """
     return [
         "pagefile.sys", "swapfile.sys", "hiberfil.sys",
         "dumpstack.log", "MEMORY.DMP", "*.DMP",
+        # ---- 聊天记录数据库：永久锁定 ----
+        "Msg*.db", "msg*.db", "MM.sqlite", "MsgAttach",
     ]
 
 
