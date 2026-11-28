@@ -1,5 +1,11 @@
 # -*- coding: utf-8 -*-
-"""GUI 界面模块 v3.3
+"""GUI 界面模块 v3.5
+
+v3.5（借鉴 MangoDisk）：
+- 空间分析改为严格只读（不再在扫描阶段偷偷删空文件夹）；
+- C盘分析新增 squarified 矩形树图，可逐级下钻查看目录占用；
+- 新增空间快照与「空间变化」对比，找出增长最快的目录/文件；
+- 清理类别支持离线「解读」，说明安全边界与可恢复性。
 
 v3.3 重构：
 - 全新品牌图标：窗口 / 任务栏 / 侧栏 Logo 统一使用生成的精致 App 图标；
@@ -33,6 +39,11 @@ from systemtools import (
 from report import generate_clean_report
 from health import compute_health
 from utils import get_all_drives
+from snapshots import (
+    build_snapshot, save_snapshot, list_snapshots, load_snapshot, compare_snapshots,
+)
+from treemap import squarify
+from explain import explain_category
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +59,7 @@ class ConfirmDialog(ctk.CTkToplevel):
 
     def __init__(self, master, title: str = "确认操作", message: str = "",
                  confirm_text: str = "确定", cancel_text: str = "取消",
-                 accent: str = "#1E88E5"):
+                 accent: str = "#1E88E5", info_only: bool = False):
         super().__init__(master)
         self.result = False
         self.title(title)
@@ -80,14 +91,16 @@ class ConfirmDialog(ctk.CTkToplevel):
         footer = ctk.CTkFrame(self, fg_color="#161d33", corner_radius=0, height=62)
         footer.pack(fill="x", side="bottom")
         footer.pack_propagate(False)
+        if not info_only:
+            ctk.CTkButton(
+                footer, text=cancel_text, width=120, height=38,
+                fg_color="#2b3566", hover_color="#37447a", command=self._cancel,
+            ).pack(side="right", padx=(8, 18), pady=12)
         ctk.CTkButton(
-            footer, text=cancel_text, width=120, height=38,
-            fg_color="#2b3566", hover_color="#37447a", command=self._cancel,
-        ).pack(side="right", padx=(8, 18), pady=12)
-        ctk.CTkButton(
-            footer, text=confirm_text, width=120, height=38,
+            footer, text=confirm_text if not info_only else (cancel_text or "知道了"),
+            width=120, height=38,
             fg_color=accent, hover_color="#1565c0", command=self._ok,
-        ).pack(side="right", padx=8, pady=12)
+        ).pack(side="right", padx=(8, 18) if info_only else 8, pady=12)
 
         # 尺寸：按内容估算，但限制最大高度为屏幕 82%，保证按钮永不可见区域外
         self.update_idletasks()
@@ -121,7 +134,7 @@ class ConfirmDialog(ctk.CTkToplevel):
 
 
 class CleanerGUI(ctk.CTk):
-    """C盘清理大师主界面 v3.3。"""
+    """C盘清理大师主界面 v3.5。"""
 
     COLOR_ACCENT = "#1E88E5"
     COLOR_ACCENT_DK = "#0B3DA0"
@@ -142,7 +155,7 @@ class CleanerGUI(ctk.CTk):
     def __init__(self):
         super().__init__()
 
-        self.title("C盘清理大师 v3.3")
+        self.title("C盘清理大师 v3.5")
         self.geometry("1100x780")
         self.minsize(900, 660)
 
@@ -163,6 +176,10 @@ class CleanerGUI(ctk.CTk):
         self._nav_buttons: Dict[str, ctk.CTkButton] = {}
         self._migrate_rows: Dict[str, tuple] = {}        # 迁移页：path -> (row, btn, label)
         self._analyze_large_rows: Dict[str, tuple] = {}   # 分析页大文件：path -> (row, btn, label)
+        self._treemap_items: List[tuple] = []             # (label, size, path)
+        self._treemap_rects: List[tuple] = []             # (x1,y1,x2,y2,path,label)
+        self._treemap_stack: List[List[tuple]] = []
+        self._snapshot_paths: List[str] = []
         self._migrate_selected_path: Optional[str] = None
         self._current_view: str = "概览"
         self._smart_clean_pending: bool = False
@@ -175,7 +192,7 @@ class CleanerGUI(ctk.CTk):
         self._load_icon()
         self._build_layout()
         self._refresh_dashboard()
-        self._log("欢迎使用 C盘清理大师 v3.3")
+        self._log("欢迎使用 C盘清理大师 v3.5（空间可视化 / 快照对比 / 条目解读）")
 
     # ======================== 图标 ========================
 
@@ -740,11 +757,32 @@ class CleanerGUI(ctk.CTk):
             )
             info.pack(side="left", padx=8, pady=4)
 
+            ctk.CTkButton(
+                row, text="ⓘ 解读", width=64, height=24,
+                fg_color="#24345c", hover_color="#2f467c",
+                font=ctk.CTkFont(size=10),
+                command=lambda n=name, c=cfg: self._explain_category(n, c),
+            ).pack(side="right", padx=6, pady=3)
+
         if not any_item:
             ctk.CTkLabel(
                 self._list_frame, text="该分组暂无类别",
                 text_color="#7b97bb", font=ctk.CTkFont(size=11),
             ).pack(padx=10, pady=8)
+
+    def _explain_category(self, name: str, cfg: dict):
+        """离线解读某条清理规则（不上传任何路径与扫描结果）。"""
+        sc = self._scan_results.get(name)
+        text = explain_category(
+            name, cfg,
+            scanned_size=getattr(sc, "total_size", 0) if sc else 0,
+            scanned_count=getattr(sc, "file_count", 0) if sc else 0,
+        )
+        ConfirmDialog(
+            self, title="条目解读", message=text,
+            confirm_text="知道了", cancel_text="知道了", info_only=True,
+            accent="#1E88E5",
+        )
 
     def _on_select_all(self):
         val = self._select_all_var.get()
@@ -902,6 +940,57 @@ class CleanerGUI(ctk.CTk):
         self._analyze_progress.pack(fill="x", padx=16, pady=(0, 12))
         self._analyze_progress.set(0)
 
+        # v3.5：目录占用矩形树图（点击矩形可下钻，直观看到是谁在吃掉空间）
+        map_card = self._card(v, "目录占用分布（点击矩形下钻）")
+        map_card.pack(fill="x", pady=(0, 12))
+        map_bar = ctk.CTkFrame(map_card, fg_color="transparent")
+        map_bar.pack(fill="x", padx=16, pady=(6, 2))
+        self._treemap_back_btn = ctk.CTkButton(
+            map_bar, text="← 返回上级", width=96, height=28,
+            fg_color="#24345c", hover_color="#2f467c",
+            command=self._treemap_back, state="disabled",
+        )
+        self._treemap_back_btn.pack(side="left", padx=(0, 10))
+        ctk.CTkLabel(
+            map_bar,
+            text="矩形面积 = 占用空间；颜色仅用于区分目录，点击可查看下级",
+            font=ctk.CTkFont(size=10), text_color=self.SUBTEXT,
+        ).pack(side="left")
+        self._treemap_canvas = tk.Canvas(
+            map_card, height=210, bg="#0b1120", highlightthickness=0)
+        self._treemap_canvas.pack(fill="x", padx=16, pady=(4, 12))
+        self._treemap_canvas.bind("<Configure>", self._draw_treemap)
+        self._treemap_canvas.bind("<Button-1>", self._on_treemap_click)
+
+        # v3.5：空间快照对比（找出两次扫描之间增长最快的目录/文件）
+        snap = self._card(v, "空间变化（快照对比，只读）")
+        snap.pack(fill="x", pady=(0, 12))
+        snap_row = ctk.CTkFrame(snap, fg_color="transparent")
+        snap_row.pack(fill="x", padx=16, pady=(8, 4))
+        ctk.CTkLabel(snap_row, text="旧快照", font=ctk.CTkFont(size=11)).pack(side="left", padx=(0, 4))
+        self._snap_old_combo = ctk.CTkComboBox(snap_row, values=[], width=210)
+        self._snap_old_combo.pack(side="left", padx=4)
+        ctk.CTkLabel(snap_row, text="新快照", font=ctk.CTkFont(size=11)).pack(side="left", padx=(12, 4))
+        self._snap_new_combo = ctk.CTkComboBox(snap_row, values=[], width=210)
+        self._snap_new_combo.pack(side="left", padx=4)
+        ctk.CTkButton(
+            snap_row, text="对比变化", width=90, height=28,
+            fg_color=self.COLOR_ACCENT, command=self._on_compare_snapshots,
+        ).pack(side="left", padx=12)
+        ctk.CTkButton(
+            snap_row, text="刷新列表", width=80, height=28,
+            fg_color="#24345c", hover_color="#2f467c",
+            command=self._refresh_snapshot_choices,
+        ).pack(side="left")
+        self._snapshot_result = ctk.CTkScrollableFrame(
+            snap, fg_color="transparent", height=110)
+        self._snapshot_result.pack(fill="x", padx=12, pady=(0, 10))
+        ctk.CTkLabel(
+            self._snapshot_result, text="每次空间分析会自动保存一份快照，选择两份即可对比。",
+            font=ctk.CTkFont(size=10), text_color="#7b97bb",
+        ).pack(anchor="w", padx=8, pady=6)
+        self._refresh_snapshot_choices()
+
         res = self._card(v, "分析结果")
         res.pack(fill="both", expand=True)
         self._analyze_frame = ctk.CTkScrollableFrame(res, fg_color="transparent")
@@ -919,6 +1008,9 @@ class CleanerGUI(ctk.CTk):
         self._analyze_progress.set(0)
         for w in list(self._analyze_frame.winfo_children()):
             w.destroy()
+        self._treemap_items, self._treemap_stack = [], []
+        self._treemap_back_btn.configure(state="disabled")
+        self._draw_treemap()
         self._analyze_thread = threading.Thread(target=self._analyze_worker, daemon=True)
         self._analyze_thread.start()
 
@@ -928,7 +1020,15 @@ class CleanerGUI(ctk.CTk):
             analyzer = SpaceAnalyzer("C:\\")
             analyzer.set_progress_callback(self._on_analyze_progress)
             analysis = analyzer.run_full_analysis(large_file_threshold_mb=1024)
-            self.after(0, lambda: self._show_analysis(analysis))
+            # 自动保存一份快照，供「空间变化」对比；快照写入失败不影响分析本身
+            try:
+                path = save_snapshot(build_snapshot("C:\\", analysis, label="GUI 空间分析"))
+                self.after(0, lambda p=path: self._log(
+                    "空间快照已保存：" + os.path.basename(p)))
+            except Exception as snap_err:
+                self.after(0, lambda e2=snap_err: self._log(f"快照保存失败（不影响分析）: {e2}"))
+            self.after(0, lambda: (self._show_analysis(analysis),
+                                   self._refresh_snapshot_choices()))
         except Exception as e:
             self._log(f"空间分析异常: {e}")
 
@@ -940,6 +1040,14 @@ class CleanerGUI(ctk.CTk):
         for w in list(frame.winfo_children()):
             w.destroy()
         self._analyze_large_rows.clear()
+
+        self._treemap_items = [
+            (d.name or os.path.basename(d.path), d.size_bytes, d.path)
+            for d in analysis.dir_tree
+        ]
+        self._treemap_stack = []
+        self._treemap_back_btn.configure(state="disabled")
+        self._draw_treemap()
 
         ctk.CTkLabel(
             frame, text=f"📦 大文件（>1GB，共 {len(analysis.large_files)} 个）",
@@ -971,14 +1079,162 @@ class CleanerGUI(ctk.CTk):
                          text_color="#bcd6f5", wraplength=760).pack(anchor="w", padx=14, pady=1)
 
         ctk.CTkLabel(
-            frame, text=f"📁 空文件夹（{len(analysis.empty_dirs)} 个已尝试清理）",
+            frame, text=f"📁 空文件夹（只读发现 {len(analysis.empty_dirs)} 个，未删除）",
             font=ctk.CTkFont(size=13, weight="bold"), text_color="#9fd8ff").pack(anchor="w", padx=10, pady=(10, 4))
         if not analysis.empty_dirs:
             ctk.CTkLabel(frame, text="未发现空文件夹", text_color="#7b97bb",
                          font=ctk.CTkFont(size=10)).pack(anchor="w", padx=14)
 
-        self._log("空间分析完成")
+        self._log("空间分析完成（只读扫描，未删除任何文件）")
         self._analyze_progress.set(1)
+
+    # ======================== v3.5：矩形树图 / 快照对比 ========================
+
+    def _draw_treemap(self, _event=None):
+        """把当前目录列表画成 squarified treemap。"""
+        canvas = getattr(self, "_treemap_canvas", None)
+        if canvas is None or not canvas.winfo_exists():
+            return
+        canvas.delete("all")
+        w, h = max(canvas.winfo_width(), 20), max(canvas.winfo_height(), 20)
+        items = getattr(self, "_treemap_items", []) or []
+        if not items:
+            canvas.create_text(
+                w // 2, h // 2,
+                text="点击「开始空间分析」后显示目录占用矩形图",
+                fill="#7b97bb", font=("Segoe UI", 10))
+            self._treemap_rects = []
+            return
+
+        palette = ["#1E88E5", "#00897B", "#7E57C2", "#EF6C00", "#C2185B",
+                   "#5E35B1", "#2E7D32", "#0277BD", "#AD1457", "#6D4C41",
+                   "#4527A0", "#00695C"]
+        rects = squarify([(label, size) for label, size, _ in items], 0, 0, w, h)
+        drawn = []
+        for i, r in enumerate(rects):
+            x1, y1 = int(r["x"]), int(r["y"])
+            x2 = int(r["x"] + r["w"])
+            y2 = int(r["y"] + r["h"])
+            if x2 - x1 < 2 or y2 - y1 < 2:
+                continue
+            src = r.get("index", i)
+            path = items[src][2] if src < len(items) else ""
+            canvas.create_rectangle(
+                x1, y1, x2, y2,
+                fill=palette[src % len(palette)], outline="#0b1120", width=2)
+            if x2 - x1 > 72 and y2 - y1 > 34:
+                label = items[src][0]
+                txt = f"{label}\n{format_size(items[src][1])}"
+                canvas.create_text(
+                    (x1 + x2) // 2, (y1 + y2) // 2, text=txt,
+                    fill="#ffffff", font=("Segoe UI", 9, "bold"),
+                    justify="center")
+            drawn.append((x1, y1, x2, y2, path, items[src][0]))
+        self._treemap_rects = drawn
+
+    def _on_treemap_click(self, event):
+        """点击矩形：下钻到该目录的子目录占用。"""
+        hit = None
+        for x1, y1, x2, y2, path, label in self._treemap_rects:
+            if x1 <= event.x <= x2 and y1 <= event.y <= y2:
+                hit = (path, label)
+                break
+        if not hit or not hit[0] or not os.path.isdir(hit[0]):
+            return
+        self._treemap_stack.append(list(self._treemap_items))
+        self._treemap_back_btn.configure(state="normal")
+        self._log(f"下钻目录：{hit[0]}")
+        threading.Thread(
+            target=self._treemap_drill_worker, args=(hit[0],), daemon=True).start()
+
+    def _treemap_drill_worker(self, path: str):
+        try:
+            sub = SpaceAnalyzer(path).analyze_directory(path, max_depth=2)
+            items = [(d.name or os.path.basename(d.path), d.size_bytes, d.path)
+                     for d in sub[:40]]
+            self.after(0, lambda: self._set_treemap_items(items, path))
+        except Exception as e:
+            self.after(0, lambda: self._log(f"目录下钻失败: {e}"))
+
+    def _set_treemap_items(self, items: list, path: str = ""):
+        self._treemap_items = items
+        if not items:
+            self._log(f"{path or '该目录'}下未发现可展示的子目录")
+        self._draw_treemap()
+
+    def _treemap_back(self):
+        if not self._treemap_stack:
+            return
+        self._treemap_items = self._treemap_stack.pop()
+        self._treemap_back_btn.configure(
+            state="normal" if self._treemap_stack else "disabled")
+        self._draw_treemap()
+
+    def _refresh_snapshot_choices(self):
+        """刷新快照下拉列表（最新在前）。"""
+        try:
+            paths = list_snapshots("C:")[:20]
+        except Exception as e:
+            self._log(f"读取快照列表失败: {e}")
+            return
+        self._snapshot_paths = paths
+        names = [os.path.basename(p) for p in paths]
+        self._snap_old_combo.configure(values=names or [""])
+        self._snap_new_combo.configure(values=names or [""])
+        if names:
+            self._snap_old_combo.set(names[1] if len(names) > 1 else names[0])
+            self._snap_new_combo.set(names[0])
+
+    def _on_compare_snapshots(self):
+        """对比两份快照，列出增长/缩小最多的目录与大文件。"""
+        frame = self._snapshot_result
+        for w in list(frame.winfo_children()):
+            w.destroy()
+        paths = self._snapshot_paths
+        if len(paths) < 2:
+            ctk.CTkLabel(frame, text="至少需要两份快照，请先运行两次空间分析。",
+                         font=ctk.CTkFont(size=10), text_color="#7b97bb").pack(
+                anchor="w", padx=8, pady=6)
+            return
+        name_to_path = {os.path.basename(p): p for p in paths}
+        old_name = self._snap_old_combo.get()
+        new_name = self._snap_new_combo.get()
+        try:
+            old = load_snapshot(name_to_path[old_name])
+            new = load_snapshot(name_to_path[new_name])
+            diff = compare_snapshots(old, new, top_n=12)
+        except Exception as e:
+            ctk.CTkLabel(frame, text=f"对比失败：{e}", text_color="#e53935",
+                         font=ctk.CTkFont(size=10)).pack(anchor="w", padx=8, pady=6)
+            return
+
+        delta = diff["total_delta"]
+        color = "#ff6b6b" if delta > 0 else ("#69c47a" if delta < 0 else "#9fd8ff")
+        sign = "+" if delta > 0 else ""
+        ctk.CTkLabel(
+            frame,
+            text=f"{diff['old_time']} → {diff['new_time']}　总变化：{sign}{format_size(delta)}",
+            font=ctk.CTkFont(size=11, weight="bold"), text_color=color,
+        ).pack(anchor="w", padx=8, pady=(6, 2))
+
+        for title, rows, key_color in (
+            ("↑ 增长最快的目录", diff["grown"], "#ff8a80"),
+            ("↓ 释放最多的目录", diff["shrunk"], "#7fd8a0"),
+        ):
+            ctk.CTkLabel(frame, text=title, font=ctk.CTkFont(size=10, weight="bold"),
+                         text_color="#9fd8ff").pack(anchor="w", padx=8, pady=(4, 0))
+            if not rows:
+                ctk.CTkLabel(frame, text="  （无明显变化）", font=ctk.CTkFont(size=10),
+                             text_color="#7b97bb").pack(anchor="w", padx=12)
+            for c in rows[:8]:
+                sign = "+" if c["delta"] > 0 else ""
+                ctk.CTkLabel(
+                    frame,
+                    text=f"  {sign}{format_size(c['delta'])}　{c['name']}　{c['path']}",
+                    font=ctk.CTkFont(size=10), text_color=key_color,
+                    wraplength=880, anchor="w",
+                ).pack(anchor="w", padx=12, pady=1)
+        self._log("空间快照对比完成（只读）")
 
     # ======================== 文件迁移视图 ========================
 

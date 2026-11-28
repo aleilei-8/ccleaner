@@ -10,10 +10,11 @@ description: >-
 CCleaner 桌面项目（Python + CustomTkinter）。本技能包**同时内置**：
 
 - **无界面(headless)引擎** `engine/`（scanner/cleaner/config/utils/quarantine/analyzer/
-  systemtools/health/audit），可直接在 WorkBuddy 任务环境里运行，无需打开 GUI；
+  systemtools/health/audit/snapshots/treemap/explain），可直接在 WorkBuddy 任务环境里运行，无需打开 GUI；
 - **完整图形界面** `gui.py` / `main.py`（及其依赖模块 scanner/cleaner/config/utils/
-  quarantine/analyzer/systemtools/report/health/audit），支持交互式深度清理、恢复站、
-  分析迁移、健康度评分、社交缓存专清、C盘瘦身向导等。
+  quarantine/analyzer/systemtools/report/health/audit/snapshots/treemap/explain），支持交互式
+  深度清理、恢复站、分析迁移、健康度评分、社交缓存专清、C盘瘦身向导、目录矩形树图与
+  空间快照对比。
 
 GUI 已修复「深度清理确认弹窗过长导致确定按钮点不到」的问题（长清单可滚动、按钮固定底部）。
 
@@ -66,10 +67,17 @@ python ccleaner_cli.py health --json
 # 6) 三级哈希查找重复文件（只读，仅报告不删除）
 python ccleaner_cli.py duplicates --min-size-mb 100
 
-# 7) 软件数据目录迁移：移到其他盘 + 目录联接回填（需管理员，失败自动回滚）
+# 7) 空间快照 / 变化对比：定位两次扫描之间到底是哪些目录长大了（只读）
+python ccleaner_cli.py snapshot --json
+python ccleaner_cli.py compare --json
+
+# 8) 离线解读某条清理规则（不上传路径或扫描结果）
+python ccleaner_cli.py explain "AI 模型"
+
+# 9) 软件数据目录迁移：移到其他盘 + 目录联接回填（需管理员，失败自动回滚）
 python ccleaner_cli.py migrate-app "C:\Users\<user>\Documents\WeChat Files" --drive D:
 
-# 8) 启动图形界面交互清理（技能包已内置 GUI，直接运行即可）
+# 10) 启动图形界面交互清理（技能包已内置 GUI，直接运行即可）
 python main.py
 #    也可经 CLI 启动（会优先使用技能包内自带的 GUI）：python ccleaner_cli.py open-gui
 ```
@@ -81,6 +89,12 @@ python main.py
 4. 若用户想要更彻底（含系统级 WinSxS 等），提示需以管理员运行图形界面
    （`open-gui` 或 `python main.py`），并在 GUI 中手动开启高危项——**不要**在 headless
    里自动跑 `command` 类（不可逆、需管理员）。
+
+### 空间排查工作流（用户问「谁把 C 盘吃满了」）
+1. `snapshot` 保存当前只读快照；`analyze` 给出顶级目录占用。
+2. `compare` 对比历史快照，优先汇报增长最快的目录/大文件（只报事实，不删）。
+3. 需要条目含义时用 `explain "<类别名>"`，不要凭猜测解释规则。
+4. 用户明确要求清理时，回到上面的 `scan → 确认 → clean --yes` 流程。
 
 ## 依赖
 - 仅 Windows；Python 3.8+。
@@ -115,6 +129,19 @@ ccleaner/
 > 提示：本技能默认只读 + 隔离 + 需确认，已在开放平台场景里保持安全；如需更彻底的
 > 系统级清理（WinSxS/还原点/休眠文件/Windows.old），请在 GUI 中以管理员手动开启，
 > 不要在无人值守的 headless 流程里自动跑。
+
+## v3.5 新能力（借鉴 MangoDisk 的干货）
+- **只读分析**：空间分析阶段不再偷偷删除空文件夹，只报告；任何删除都必须走确认清单。
+- **矩形树图（treemap）**：C盘分析页按目录占用面积画图，点击矩形可下钻到子目录，
+  直观回答「到底是谁在吃 C 盘」；CLI 对应 `analyze`。
+- **空间快照 / 变化对比**：每次 GUI 分析自动存一份快照；CLI 用 `snapshot` / `compare`
+  对比任意两次扫描，列出增长与释放最多的目录和大文件。快照目录可用
+  `CCLEANER_SNAPSHOT_DIR` 覆盖，默认 `%LOCALAPPDATA%\CCleaner\snapshots`。
+- **离线条目解读**：GUI 清理列表每条规则右侧有「ⓘ 解读」，CLI 用 `explain`；
+  说明用途、清理方式、风险等级、保护模式与可恢复性，**完全离线不上传数据**。
+- **AI / 开发缓存规则**：新增 Claude/Codex/ChatGPT 缓存、JetBrains IDE 缓存、
+  winget/Chocolatey 安装残留；AI 模型目录（Ollama/LM Studio/Hugging Face/ComfyUI）
+  标为高风险且**默认关闭**，headless 安全扫描永远不会自动选中。
 
 ## v3.4 新能力（借鉴 GrClean / optimizerDuck 的干货）
 - **11 因素健康度评分**：100 分制 + 优秀/良好/一般/较差/危险五档 + 针对性建议；

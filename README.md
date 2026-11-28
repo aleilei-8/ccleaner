@@ -44,6 +44,22 @@ A safe, reliable Windows C-drive junk-file cleaner and disk toolkit, built with 
   relocating files within the same drive.
 - **New headless commands** — `health`, `duplicates`, `migrate-app` (all support `--json`).
 
+### v3.5 highlights (inspired by MangoDisk)
+- **Read-only space analysis** — scanning never deletes anything. Empty folders are reported,
+  not silently removed. Every analysis auto-saves a tiny JSON snapshot.
+- **Squarified treemap** — the C-Drive Analysis page draws folder usage as proportional
+  rectangles; click a rectangle to drill into its subfolders, click "Back" to return.
+- **Space-change comparison** — pick any two snapshots (CLI: `ccleaner snapshot` / `compare`)
+  to see which directories and large files grew or shrank between scans, so you can find
+  exactly what ate the space instead of guessing in Explorer.
+- **Offline "Explain this item"** — every cleanup rule now has a plain-language explanation
+  of its purpose, clean target, risk tier, protected patterns and recoverability. No paths or
+  scan results are uploaded (CLI: `ccleaner explain "<category>"`).
+- **AI / dev-cache coverage** — new rules for Claude/Codex/ChatGPT caches, JetBrains IDE
+  caches, winget/Chocolatey download leftovers, and an **opt-in, high-risk** AI-model category
+  for Ollama / LM Studio / Hugging Face / ComfyUI (off by default; never auto-cleaned by the
+  headless "safe scan").
+
 ## Installation
 
 ```bash
@@ -67,6 +83,26 @@ Right-click the terminal / Command Prompt → **Run as administrator** → run t
 2. **Select** — tick the categories to clean in the list (all selected by default).
 3. **Clean** — click **One-click Clean** to execute.
 4. **Review** — the bottom log area shows the cleaning results.
+
+### 4. Headless CLI (used by the WorkBuddy skill)
+All commands are read-only except `clean`, which requires explicit `--yes` and still uses
+the quarantine by default.
+
+```bash
+python ccleaner_cli.py status                    # disk usage
+python ccleaner_cli.py scan                      # safe cleanable items (read-only)
+python ccleaner_cli.py clean --yes               # clean into quarantine (restorable)
+python ccleaner_cli.py analyze                   # top-level folder usage (read-only)
+python ccleaner_cli.py snapshot                  # save a space snapshot (read-only)
+python ccleaner_cli.py compare                   # diff the two latest snapshots
+python ccleaner_cli.py explain "AI 模型"          # offline explanation of a rule
+python ccleaner_cli.py health                    # 11-factor health score
+python ccleaner_cli.py duplicates                # duplicate files (read-only)
+python ccleaner_cli.py migrate-app <src> --drive D:
+```
+
+Add `--json` to any command for structured output. Snapshots live in
+`%LOCALAPPDATA%\CCleaner\snapshots` (override with `CCLEANER_SNAPSHOT_DIR`).
 
 ## Supported cleanup categories
 
@@ -93,7 +129,7 @@ Right-click the terminal / Command Prompt → **Run as administrator** → run t
 
 **Three layers of protection — no accidental deletion:**
 
-1. **Quarantine mode (default on)** — cleaned files are first moved to `%LOCALAPPDATA%/CCleaner/quarantine` rather than permanently deleted. Restore to the original path with one click from the **Recovery Vault** tab; manually **Purge permanently** only after you're sure. Real deletion happens only when quarantine mode is turned off.
+1. **Quarantine mode (default on)** — cleaned files are first moved to a quarantine area on a **non-system drive** (`X:\CCleaner_Quarantine`) rather than permanently deleted. Restore to the original path with one click from the **Recovery Vault** tab; manually **Purge permanently** only after you're sure. Real deletion happens only when quarantine mode is turned off.
 2. **Pre-clean confirmation checklist** — before any real deletion, a dialog lists each category's file count and size, and indicates whether you're in quarantine or permanent-delete mode; you must confirm to continue.
 3. **Hard-protection blacklist** — the following are **never** cleaned:
    - `C:\Windows\System32` and all subfolders

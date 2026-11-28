@@ -469,6 +469,57 @@ def get_default_categories() -> Dict[str, Dict]:
             "default_enabled": True,
         },
 
+        # ====================== v3.5：AI 工具与开发缓存（借鉴 MangoDisk）======================
+        "AI 工具缓存 (Claude/Codex/ChatGPT)": {
+            "paths": [
+                "%APPDATA%\\Claude\\Cache",
+                "%LOCALAPPDATA%\\Claude\\Cache",
+                "%USERPROFILE%\\.codex\\cache",
+                "%USERPROFILE%\\.cache\\codex",
+                "%APPDATA%\\ChatGPT\\Cache",
+                "%LOCALAPPDATA%\\ChatGPT\\Cache",
+            ],
+            "description": "Claude / Codex / ChatGPT 桌面端与 CLI 的会话缓存、临时下载（不含登录凭证与配置）",
+            "clean_target": "dir", "scan_mode": "deep", "tab": "deep", "default_enabled": True,
+            "ai_note": "仅清理可重建的缓存与临时文件；不会触碰账户配置、会话数据库或用户主动保存的内容。首次使用会重新生成少量缓存。",
+        },
+        "JetBrains IDE 缓存": {
+            "paths": [
+                "%LOCALAPPDATA%\\JetBrains\\IntelliJ IDEA\\cache",
+                "%LOCALAPPDATA%\\JetBrains\\PyCharm\\cache",
+                "%LOCALAPPDATA%\\JetBrains\\WebStorm\\cache",
+                "%LOCALAPPDATA%\\JetBrains\\GoLand\\cache",
+                "%LOCALAPPDATA%\\JetBrains\\CLion\\cache",
+            ],
+            "description": "IntelliJ / PyCharm / WebStorm / GoLand / CLion 的索引与编译缓存，重建后自动恢复",
+            "clean_target": "dir", "scan_mode": "deep", "tab": "deep", "default_enabled": True,
+            "ai_note": "IDE 索引缓存属于纯派生数据，删除后下次打开项目会重新索引；项目源码与 IDE 设置不受影响。",
+        },
+        "AI 模型缓存 (手动选择)": {
+            "paths": [
+                "%USERPROFILE%\\.ollama\\models",
+                "%USERPROFILE%\\.lmstudio\\models",
+                "%USERPROFILE%\\.cache\\huggingface\\hub",
+                "%USERPROFILE%\\.cache\\huggingface\\xet",
+                "%LOCALAPPDATA%\\ComfyUI\\cache",
+            ],
+            "description": "Ollama / LM Studio / Hugging Face / ComfyUI 的本地模型与下载缓存（单个模型可达数 GB）",
+            "clean_target": "dir", "scan_mode": "deep", "tab": "deep", "default_enabled": False,
+            "risk_level": "high",
+            "ai_note": "模型文件通常是用户主动下载的资产，删除后再次使用需重新下载且可能耗费大量流量。默认不勾选，请逐项确认确实不再需要后再清理。",
+        },
+        "应用更新包残留": {
+            "paths": [
+                "%LOCALAPPDATA%\\Temp\\WinGet",
+                "%LOCALAPPDATA%\\Temp\\chocolatey",
+                "%TEMP%\\winget",
+                "%TEMP%\\chocolatey",
+            ],
+            "description": "winget / Chocolatey 等包管理器下载的安装包残留（已安装完成即可清理）",
+            "clean_target": "dir", "scan_mode": "deep", "tab": "deep", "default_enabled": True,
+            "ai_note": "仅清理包管理器在临时目录留下的 .msi/.exe 下载包，不影响已安装程序和卸载功能。",
+        },
+
         # ====================== 命令式系统级清理（需管理员）======================
         "WinSxS 组件存储清理": {
             "description": "Windows 组件存储（WinSxS）中已被取代的旧版本，清理后通常释放数 GB（等同磁盘清理的『Windows 更新清理』），安全。需管理员。",

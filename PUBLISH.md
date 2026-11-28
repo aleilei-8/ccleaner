@@ -8,9 +8,10 @@ ccleaner/
 ├── SKILL.md            # 技能清单（frontmatter）+ 使用与安全说明
 ├── ccleaner_cli.py     # headless 入口，所有命令支持 --json
 ├── engine/             # 无 GUI 依赖核心引擎（scanner/cleaner/config/utils/quarantine/
-│                       #   analyzer/systemtools/health/audit）
-├── gui.py / main.py    # 图形界面（含 v3.4 健康评分/社交四级风险/瘦身向导）
-├── scanner/cleaner/config/utils/quarantine/analyzer/systemtools/report/health/audit.py  # GUI 依赖
+│                       #   analyzer/systemtools/health/audit/snapshots/treemap/explain）
+├── gui.py / main.py    # 图形界面（含 v3.5 矩形树图/快照对比/条目解读）
+├── scanner/cleaner/config/utils/quarantine/analyzer/systemtools/report/health/audit.py
+├── snapshots.py / treemap.py / explain.py  # v3.5 空间快照 / 矩形树图 / 离线解读
 ├── app_icon.ico/png    # 应用图标
 ├── requirements.txt    # GUI 侧依赖：customtkinter / psutil / Pillow（headless 纯标准库）
 ├── README.md           # 项目说明
@@ -41,6 +42,9 @@ python ccleaner_cli.py scan --json    :: 只读扫描，看可回收空间（hea
 python ccleaner_cli.py analyze --json :: 分析 C 盘占用
 python ccleaner_cli.py health --json  :: 11 因素健康度评分（只读）
 python ccleaner_cli.py duplicates --json :: 三级哈希重复文件报告（只读）
-python -m unittest test_v3 test_v34 -v :: 46 项回归测试
+python ccleaner_cli.py snapshot --json  :: 空间快照（只读）
+python ccleaner_cli.py compare --json   :: 对比最近两份快照（只读）
+python ccleaner_cli.py explain "AI 模型" :: 离线解读清理规则
+python -m unittest test_v3 test_v34 test_v35 -v :: 51 项回归测试
 python main.py                       :: 启动图形界面（需先 pip install -r requirements.txt）
 ```

@@ -18,6 +18,9 @@ config/utils/quarantine/analyzer，无 GUI 依赖，可无界面运行）。
   scan              扫描安全类别可清理项，汇报数量与大小
   clean             实际清理（需 --yes）；默认隔离模式，可恢复
   analyze           只读分析 C 盘顶级目录占用（不删任何东西）
+  snapshot          保存一份磁盘空间快照（只读，供 compare 使用）
+  compare           对比两份空间快照，找出增长/释放最多的目录与文件
+  explain           离线解读一条清理规则的安全边界（不上传任何数据）
   health            11 因素健康度评分（100 分制 + 五档 + 针对性建议，只读）
   duplicates        三级哈希查找重复文件（只读，仅报告不删除）
   migrate-app       软件数据目录迁移：移到其他盘 + 目录联接回填（需管理员）
@@ -28,6 +31,7 @@ config/utils/quarantine/analyzer，无 GUI 依赖，可无界面运行）。
 import os
 import sys
 import json
+import time
 import argparse
 import shutil
 
@@ -205,6 +209,102 @@ def cmd_analyze(args):
     return 0
 
 
+def cmd_snapshot(args):
+    """保存一份只读空间快照：只记录顶级目录大小，不做任何删除。"""
+    require_windows()
+    from snapshots import build_snapshot, save_snapshot, snapshot_dir
+    _, _, _, format_size = _modules()
+    drive = args.drive.rstrip(":\\/") + ":"
+    root = drive + "\\"
+    dirs = []
+    try:
+        with os.scandir(root) as it:
+            for e in it:
+                if not e.is_dir(follow_symlinks=False):
+                    continue
+                try:
+                    size = _dir_size(e.path, max_depth=3)
+                    count = sum(1 for _ in os.scandir(e.path))
+                except (PermissionError, OSError):
+                    continue
+                dirs.append({"path": e.path, "name": e.name, "size": size,
+                             "files": count, "children": []})
+    except (PermissionError, OSError) as exc:
+        print("无法枚举 %s: %s" % (root, exc))
+        return 1
+    dirs.sort(key=lambda d: d["size"], reverse=True)
+    data = {
+        "version": 1, "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "epoch": time.time(), "drive": drive, "label": args.label or "CLI 快照",
+        "total_size": sum(d["size"] for d in dirs),
+        "total_files": sum(d["files"] for d in dirs),
+        "wasted_total": 0, "dirs": dirs, "large_files": [],
+    }
+    path = save_snapshot(data)
+    print(json.dumps({"path": path, "total_size": data["total_size"],
+                      "snapshot_dir": snapshot_dir()}, ensure_ascii=False)
+          if args.json else "空间快照已保存：%s（总占用 %s）" % (
+              path, format_size(data["total_size"])))
+    return 0
+
+
+def cmd_compare(args):
+    """对比两份快照（默认最近两次），只读。"""
+    from snapshots import list_snapshots, load_snapshot, compare_snapshots
+    _, _, _, format_size = _modules()
+    paths = list_snapshots(args.drive)
+    if args.old and args.new:
+        old_path, new_path = args.old, args.new
+    elif len(paths) >= 2:
+        old_path, new_path = paths[1], paths[0]
+    else:
+        print("至少需要两份快照。请先运行两次 'ccleaner snapshot'。")
+        return 1
+    try:
+        diff = compare_snapshots(load_snapshot(old_path), load_snapshot(new_path),
+                                 top_n=args.top)
+    except Exception as exc:
+        print("快照对比失败：%s" % exc)
+        return 1
+    if args.json:
+        print(json.dumps({"old": old_path, "new": new_path, **diff}, ensure_ascii=False))
+    else:
+        delta = diff["total_delta"]
+        print("快照：%s → %s" % (diff["old_time"], diff["new_time"]))
+        print("总占用变化：%s%s（只读对比）" % (
+            "+" if delta > 0 else "", format_size(delta)))
+        print("增长最快的目录：")
+        for c in diff["grown"][:10]:
+            print("  +%s  %s  %s" % (format_size(c["delta"]), c["name"], c["path"]))
+        print("释放最多的目录：")
+        for c in diff["shrunk"][:10]:
+            print("  %s  %s  %s" % (format_size(c["delta"]), c["name"], c["path"]))
+        if diff["new_files"]:
+            print("新增大文件：")
+            for f in diff["new_files"][:10]:
+                print("  +%s  %s" % (format_size(f["delta"]), f["path"]))
+    return 0
+
+
+def cmd_explain(args):
+    """离线解读清理规则（不上传路径/数据）。"""
+    from explain import explain_category
+    get_default_categories, _, _, _ = _modules()
+    cats = get_default_categories()
+    if args.category in cats:
+        text = explain_category(args.category, cats[args.category])
+    else:
+        matches = [n for n in cats if args.category.lower() in n.lower()]
+        if not matches:
+            print("未找到类别：%s（可用 'ccleaner scan' 查看类别名）" % args.category)
+            return 1
+        if len(matches) > 1 and not args.json:
+            print("匹配到多个类别，取第一个：%s" % "、".join(matches))
+        text = explain_category(matches[0], cats[matches[0]])
+    print(text)
+    return 0
+
+
 def cmd_health(args):
     """只读健康度评分：11 因素加权 + 五档等级 + 针对性建议。"""
     require_windows()
@@ -327,6 +427,19 @@ def main():
         if name == "health":
             sp.add_argument("--no-scan", action="store_true",
                             help="跳过垃圾扫描，仅按盘符数据评分（更快）")
+    sp = sub.add_parser("snapshot")
+    sp.add_argument("--drive", default="C:")
+    sp.add_argument("--label", default="", help="快照标签（可选）")
+    sp.add_argument("--json", action="store_true", help="输出 JSON")
+    sp = sub.add_parser("compare")
+    sp.add_argument("--drive", default="C:")
+    sp.add_argument("--old", help="旧快照 JSON 路径（默认自动取倒数第二份）")
+    sp.add_argument("--new", help="新快照 JSON 路径（默认自动取最新一份）")
+    sp.add_argument("--top", type=int, default=20, help="返回前 N 条变化")
+    sp.add_argument("--json", action="store_true", help="输出 JSON")
+    sp = sub.add_parser("explain")
+    sp.add_argument("category", help="清理类别名称（支持部分匹配）")
+    sp.add_argument("--json", action="store_true", help="输出 JSON（当前仍为文本）")
     sp = sub.add_parser("duplicates")
     sp.add_argument("paths", nargs="*", help="要扫描的目录（默认 文档/下载/桌面）")
     sp.add_argument("--min-size-mb", type=int, default=10, help="最小文件大小 MB（默认 10）")
@@ -338,7 +451,8 @@ def main():
     args = p.parse_args()
     dispatch = {
         "status": cmd_status, "scan": cmd_scan, "clean": cmd_clean,
-        "analyze": cmd_analyze, "health": cmd_health, "duplicates": cmd_duplicates,
+        "analyze": cmd_analyze, "snapshot": cmd_snapshot, "compare": cmd_compare,
+        "explain": cmd_explain, "health": cmd_health, "duplicates": cmd_duplicates,
         "migrate-app": cmd_migrate_app, "open-gui": cmd_open_gui,
     }
     return dispatch[args.cmd](args)

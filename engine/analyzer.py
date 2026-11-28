@@ -183,9 +183,11 @@ class SpaceAnalyzer:
 
                 self._report("重复文件查找", 85, f"找到 {len(result.duplicate_groups)} 组重复文件")
 
-            # 4. 空文件夹查找
-            self._report("空文件夹查找", 90, "正在查找空文件夹...")
-            # 只检查顶级用户目录
+            # 4. 空文件夹查找（v3.5：严格只读，只报告不删除）
+            # MangoDisk 的核心原则之一是「扫描默认只读」：任何删除都必须经过
+            # 用户确认清单。旧版本在此处直接 os.rmdir，属于分析阶段的隐式删除，
+            # 现已移除；空文件夹如需清理，请走「清理 → 深度清理」确认流程。
+            self._report("空文件夹查找", 90, "正在查找空文件夹（只读）...")
             for d in valid_dirs:
                 for root, dirs, files in os.walk(d, topdown=False):
                     if self._cancelled:
@@ -193,7 +195,6 @@ class SpaceAnalyzer:
                     try:
                         if not os.listdir(root):
                             result.empty_dirs.append(root)
-                            os.rmdir(root)  # 尝试删除空文件夹
                     except OSError:
                         continue
 
