@@ -257,12 +257,13 @@ class Cleaner:
             logger.debug("模拟删除: %s (%s)", file_path, format_size(file_size))
             return True, file_size, None
 
-        # 隔离模式：移入隔离区（可一键恢复），失败才回退永久删除
+        # 隔离模式：只移入隔离区（可一键恢复）。隔离失败一律跳过，绝不回退永久删除。
         if use_quarantine:
             qid = self._quarantine.move_to_quarantine(file_path, category=category)
             if qid:
                 return True, file_size, qid
-            logger.warning("隔离失败，回退永久删除: %s", file_path)
+            logger.warning("隔离失败，跳过（隔离模式不做永久删除）: %s", file_path)
+            return False, 0, None
 
         for attempt in range(self.MAX_RETRY + 1):
             try:
@@ -356,13 +357,14 @@ class Cleaner:
             logger.debug("模拟删除目录: %s (%s)", dir_path, format_size(total_size))
             return True, total_size, None
 
-        # 隔离模式：整目录移入隔离区
+        # 隔离模式：整目录移入隔离区；失败一律跳过，绝不回退永久删除。
         if use_quarantine:
             qid = self._quarantine.move_to_quarantine(dir_path, category=category)
             if qid:
                 logger.info("已隔离整目录: %s (%s)", dir_path, format_size(total_size))
                 return True, total_size, qid
-            logger.warning("隔离失败，回退永久删除: %s", dir_path)
+            logger.warning("隔离失败，跳过（隔离模式不做永久删除）: %s", dir_path)
+            return False, 0, None
 
         try:
             shutil.rmtree(dir_path, ignore_errors=True)
