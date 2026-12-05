@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
-"""GUI 界面模块 v3.7
+"""GUI 界面模块 v3.7.1
+
+v3.7.1：概览页新增同源双进度面板，修复从概览扫描看不到进度的问题。
 
 v3.7：扫描/清理改为双进度条面板，支持全局连续清理进度、百分比、ETA 与取消。
 
@@ -166,7 +168,7 @@ class CleanerGUI(ctk.CTk):
     def __init__(self):
         super().__init__()
 
-        self.title("C盘清理大师 v3.7")
+        self.title("C盘清理大师 v3.7.1")
         self.geometry("1100x780")
         self.minsize(900, 660)
 
@@ -207,7 +209,7 @@ class CleanerGUI(ctk.CTk):
         self._load_icon()
         self._build_layout()
         self._refresh_dashboard()
-        self._log("欢迎使用 C盘清理大师 v3.7（扫描/清理双进度条 / 系统盘点 / 空间可视化 / 快照对比）")
+        self._log("欢迎使用 C盘清理大师 v3.7.1（扫描/清理双进度条 / 系统盘点 / 空间可视化 / 快照对比）")
 
     # ======================== 图标 ========================
 
@@ -260,7 +262,7 @@ class CleanerGUI(ctk.CTk):
             font=ctk.CTkFont(size=18, weight="bold"), text_color="#eaf2ff",
         ).pack(side="left")
         ctk.CTkLabel(
-            self._header, text="v3.7", font=ctk.CTkFont(size=10),
+            self._header, text="v3.7.1", font=ctk.CTkFont(size=10),
             text_color="#9fd8ff", fg_color="#16335f", corner_radius=6,
         ).pack(side="left", padx=(8, 0))
 
@@ -530,10 +532,11 @@ class CleanerGUI(ctk.CTk):
 
         qa = self._card(mid, "快捷操作")
         qa.pack(side="left", fill="both", expand=True)
-        ctk.CTkButton(
+        self._dash_scan_btn = ctk.CTkButton(
             qa, text="🔍 快速扫描", command=self._on_scan,
             fg_color=self.COLOR_ACCENT, width=150, height=36,
-        ).pack(anchor="w", padx=16, pady=(10, 6))
+        )
+        self._dash_scan_btn.pack(anchor="w", padx=16, pady=(10, 6))
         ctk.CTkButton(
             qa, text="🚀 智能清理", command=self._on_smart_clean,
             fg_color=self.COLOR_SUCCESS, width=150, height=36,
@@ -546,6 +549,47 @@ class CleanerGUI(ctk.CTk):
             qa, text="🪄 C盘瘦身向导", command=self._on_slim_wizard,
             fg_color="#3f51b5", width=150, height=36,
         ).pack(anchor="w", padx=16, pady=(0, 14))
+
+        prog = self._card(v, "任务进度")
+        prog.pack(fill="x", pady=(0, 14))
+        pg = ctk.CTkFrame(prog, fg_color="transparent")
+        pg.pack(fill="x")
+        pg.grid_columnconfigure(1, weight=1)
+        self._dash_eta = ctk.CTkLabel(
+            pg, text="就绪", font=ctk.CTkFont(size=10), text_color=self.MUTED)
+        self._dash_eta.grid(row=0, column=0, columnspan=3, sticky="e", padx=16, pady=(8, 0))
+
+        ctk.CTkLabel(pg, text="扫描", width=34, anchor="w",
+                     font=ctk.CTkFont(size=11), text_color=self.SUBTEXT
+                     ).grid(row=1, column=0, padx=(16, 4), pady=(6, 0))
+        self._dash_scan_progress = ctk.CTkProgressBar(
+            pg, height=10, progress_color=self.COLOR_ACCENT, fg_color="#1b2440")
+        self._dash_scan_progress.grid(row=1, column=1, sticky="ew", pady=(6, 0))
+        self._dash_scan_progress.set(0)
+        self._dash_scan_pct = ctk.CTkLabel(
+            pg, text="0%", width=42, font=ctk.CTkFont(size=10), text_color=self.MUTED)
+        self._dash_scan_pct.grid(row=1, column=2, padx=(6, 16), pady=(6, 0))
+        self._dash_scan_status = ctk.CTkLabel(
+            pg, text="等待扫描", anchor="w", font=ctk.CTkFont(size=10),
+            text_color=self.MUTED)
+        self._dash_scan_status.grid(row=2, column=0, columnspan=3,
+                                    sticky="ew", padx=16, pady=(2, 6))
+
+        ctk.CTkLabel(pg, text="清理", width=34, anchor="w",
+                     font=ctk.CTkFont(size=11), text_color=self.SUBTEXT
+                     ).grid(row=3, column=0, padx=(16, 4))
+        self._dash_clean_progress = ctk.CTkProgressBar(
+            pg, height=10, progress_color=self.COLOR_SUCCESS, fg_color="#1b2440")
+        self._dash_clean_progress.grid(row=3, column=1, sticky="ew")
+        self._dash_clean_progress.set(0)
+        self._dash_clean_pct = ctk.CTkLabel(
+            pg, text="0%", width=42, font=ctk.CTkFont(size=10), text_color=self.MUTED)
+        self._dash_clean_pct.grid(row=3, column=2, padx=(6, 16))
+        self._dash_clean_status = ctk.CTkLabel(
+            pg, text="等待清理", anchor="w", font=ctk.CTkFont(size=10),
+            text_color=self.MUTED)
+        self._dash_clean_status.grid(row=4, column=0, columnspan=3,
+                                     sticky="ew", padx=16, pady=(2, 10))
 
         tip = self._card(v, "使用建议")
         tip.pack(fill="x")
@@ -893,6 +937,37 @@ class CleanerGUI(ctk.CTk):
             return f"剩余 {int(remain)} 秒"
         return f"剩余 {int(remain // 60)} 分 {int(remain % 60)} 秒"
 
+    def _sync_progress(self, which: str, ratio: float, status: str, eta: str):
+        """同步概览页与清理页的两套进度控件，保证任意页面都能看到进度。"""
+        ratio = min(1.0, max(0.0, ratio))
+        pct = f"{int(ratio * 100)}%"
+        pairs = []
+        if which == "scan":
+            pairs = [
+                (getattr(self, "_scan_progress", None), getattr(self, "_scan_pct", None),
+                 getattr(self, "_scan_status_label", None)),
+                (getattr(self, "_dash_scan_progress", None), getattr(self, "_dash_scan_pct", None),
+                 getattr(self, "_dash_scan_status", None)),
+            ]
+        else:
+            pairs = [
+                (getattr(self, "_clean_progress", None), getattr(self, "_clean_pct", None),
+                 getattr(self, "_clean_status_label", None)),
+                (getattr(self, "_dash_clean_progress", None), getattr(self, "_dash_clean_pct", None),
+                 getattr(self, "_dash_clean_status", None)),
+            ]
+        for bar, pct_label, status_label in pairs:
+            if bar is not None:
+                bar.set(ratio)
+            if pct_label is not None:
+                pct_label.configure(text=pct)
+            if status_label is not None:
+                status_label.configure(text=status)
+        for name in ("_progress_eta", "_dash_eta"):
+            label = getattr(self, name, None)
+            if label is not None:
+                label.configure(text=eta)
+
     def _on_scan(self):
         if self._scan_thread and self._scan_thread.is_alive():
             self._scanner.cancel()
@@ -901,10 +976,10 @@ class CleanerGUI(ctk.CTk):
 
         self._scan_start_time = datetime.datetime.now()
         self._scan_btn.configure(text="⏹ 取消扫描")
-        self._scan_progress.set(0)
-        self._scan_pct.configure(text="0%")
-        self._scan_status_label.configure(text="准备扫描…")
-        self._progress_eta.configure(text="扫描启动中…")
+        dash_btn = getattr(self, "_dash_scan_btn", None)
+        if dash_btn is not None:
+            dash_btn.configure(text="⏹ 取消扫描")
+        self._sync_progress("scan", 0, "准备扫描…", "扫描启动中…")
         self._scanner.set_progress_callback(self._on_scan_progress)
         self._scan_thread = threading.Thread(target=self._scan_worker, daemon=True)
         self._scan_thread.start()
@@ -927,8 +1002,8 @@ class CleanerGUI(ctk.CTk):
             self._log(f"扫描异常: {e}")
             self.after(0, lambda e2=e: (
                 self._scan_btn.configure(text="🔍 扫描垃圾文件"),
-                self._scan_status_label.configure(text=f"扫描失败：{self._short(e2)}"),
-                self._progress_eta.configure(text="扫描失败"),
+                getattr(self, "_dash_scan_btn", self._scan_btn).configure(text="🔍 快速扫描"),
+                self._sync_progress("scan", 0, f"扫描失败：{self._short(e2)}", "扫描失败"),
             ))
 
     def _on_scan_progress(self, current, total, name):
@@ -936,19 +1011,15 @@ class CleanerGUI(ctk.CTk):
         ratio = min(1.0, max(0.0, current / total))
         eta = self._eta_text(self._scan_start_time, ratio)
         status = f"扫描中 {current}/{total}：{self._short(name)}"
-        self.after(0, lambda: (
-            self._scan_progress.set(ratio),
-            self._scan_pct.configure(text=f"{int(ratio * 100)}%"),
-            self._scan_status_label.configure(text=status),
-            self._progress_eta.configure(text=f"扫描 · {eta}"),
-        ))
+        self.after(0, lambda: self._sync_progress("scan", ratio, status, f"扫描 · {eta}"))
 
     def _on_scan_done(self, total_files, total_size):
         self._scan_btn.configure(text="🔍 扫描垃圾文件")
-        self._scan_progress.set(1)
-        self._scan_pct.configure(text="100%")
-        self._scan_status_label.configure(text=f"扫描完成：{total_files} 项 / {format_size(total_size)}")
-        self._progress_eta.configure(text="扫描已完成")
+        dash_btn = getattr(self, "_dash_scan_btn", None)
+        if dash_btn is not None:
+            dash_btn.configure(text="🔍 快速扫描")
+        status = f"扫描完成：{total_files} 项 / {format_size(total_size)}"
+        self._sync_progress("scan", 1, status, "扫描已完成")
         self._refresh_category_list()
         self._summary_label.configure(
             text=f"扫描完成：发现 {total_files} 项垃圾，可释放 {format_size(total_size)}"
@@ -1013,10 +1084,7 @@ class CleanerGUI(ctk.CTk):
         self._clean_cancel_requested = False
         self._clean_start_time = datetime.datetime.now()
         self._clean_btn.configure(text="⏹ 取消清理")
-        self._clean_progress.set(0)
-        self._clean_pct.configure(text="0%")
-        self._clean_status_label.configure(text="准备清理…")
-        self._progress_eta.configure(text="清理启动中…")
+        self._sync_progress("clean", 0, "准备清理…", "清理启动中…")
         self._cleaner.set_progress_callback(self._on_clean_progress)
         self._log(f"开始清理 {len(selected)} 个类别（{'模拟' if self._dry_run_mode else '实际'}）...")
         self._clean_thread = threading.Thread(
@@ -1028,12 +1096,7 @@ class CleanerGUI(ctk.CTk):
         ratio = min(1.0, max(0.0, current / total))
         eta = self._eta_text(self._clean_start_time, ratio)
         status = f"清理中 {current}/{total}：{self._short(info)}"
-        self.after(0, lambda: (
-            self._clean_progress.set(ratio),
-            self._clean_pct.configure(text=f"{int(ratio * 100)}%"),
-            self._clean_status_label.configure(text=status),
-            self._progress_eta.configure(text=f"清理 · {eta}"),
-        ))
+        self.after(0, lambda: self._sync_progress("clean", ratio, status, f"清理 · {eta}"))
 
     def _clean_worker(self, selected):
         try:
@@ -1051,20 +1114,16 @@ class CleanerGUI(ctk.CTk):
             self._log(f"清理异常: {e}")
             self.after(0, lambda e2=e: (
                 self._clean_btn.configure(text="🧹 一键清理"),
-                self._clean_status_label.configure(text=f"清理失败：{self._short(e2)}"),
-                self._progress_eta.configure(text="清理失败"),
+                self._sync_progress("clean", 0, f"清理失败：{self._short(e2)}", "清理失败"),
             ))
 
     def _on_clean_done(self, result: CleanResult, report_path: str):
         self._clean_btn.configure(text="🧹 一键清理")
-        self._clean_progress.set(1)
-        self._clean_pct.configure(text="100%")
         done_text = "清理已取消" if self._clean_cancel_requested else (
             f"清理完成：{result.files_deleted + result.files_quarantined} 项处理 / "
             f"跳过 {result.files_skipped} 项")
-        self._clean_status_label.configure(text=done_text)
-        self._progress_eta.configure(
-            text="清理已取消" if self._clean_cancel_requested else "清理已完成")
+        self._sync_progress("clean", 1, done_text,
+                            "清理已取消" if self._clean_cancel_requested else "清理已完成")
         msg = result.summary().replace("\n", " | ")
         self._summary_label.configure(text=msg)
         self._log(msg)
@@ -2115,7 +2174,7 @@ class CleanerGUI(ctk.CTk):
         about.pack(fill="x")
         ctk.CTkLabel(
             about,
-            text="C盘清理大师 v3.7\n安全清理，三层保护绝不误删系统文件\n"
+            text="C盘清理大师 v3.7.1\n安全清理，三层保护绝不误删系统文件\n"
                  "扫描机制：深度递归 + 环境变量展开 + 权限提示\n"
                  "界面：左侧分组导航 + 卡片分区 + 概览仪表盘",
             font=ctk.CTkFont(size=11), text_color="#a8c4e8", justify="left",

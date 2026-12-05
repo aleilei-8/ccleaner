@@ -129,8 +129,27 @@ class GUITests(unittest.TestCase):
                        "_inv_render", "_export_inventory", "_choose_from_inventory"):
             self.assertTrue(hasattr(gui.CleanerGUI, method), method)
         for method in ("_on_clean_progress", "_on_clean_button",
-                       "_eta_text", "_short"):
+                       "_eta_text", "_short", "_sync_progress"):
             self.assertTrue(hasattr(gui.CleanerGUI, method), method)
+
+    def test_dashboard_and_clean_progress_stay_in_sync(self):
+        try:
+            import gui
+            app = gui.CleanerGUI()
+        except Exception as e:
+            self.skipTest("GUI 环境不可用: %s" % e)
+        try:
+            app.withdraw()
+            app._sync_progress("scan", 0.5, "扫描中", "扫描 · 剩余 5 秒")
+            app._sync_progress("clean", 0.75, "清理中", "清理 · 剩余 2 秒")
+            app.update_idletasks()
+            self.assertEqual(app._dash_scan_pct.cget("text"), "50%")
+            self.assertEqual(app._scan_pct.cget("text"), "50%")
+            self.assertEqual(app._dash_clean_pct.cget("text"), "75%")
+            self.assertEqual(app._clean_pct.cget("text"), "75%")
+            self.assertEqual(app._dash_eta.cget("text"), "清理 · 剩余 2 秒")
+        finally:
+            app.destroy()
 
 
 class ProgressTests(unittest.TestCase):
