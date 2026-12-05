@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""GUI 界面模块 v3.7.1
+"""GUI 界面模块 v3.7.3
 
-v3.7.1：概览页新增同源双进度面板，修复从概览扫描看不到进度的问题。
+v3.7.3：快捷操作置顶常驻、进度与空间卡片压缩，修复概览页按钮被挤出视口的问题。
 
 v3.7：扫描/清理改为双进度条面板，支持全局连续清理进度、百分比、ETA 与取消。
 
@@ -168,7 +168,7 @@ class CleanerGUI(ctk.CTk):
     def __init__(self):
         super().__init__()
 
-        self.title("C盘清理大师 v3.7.1")
+        self.title("C盘清理大师 v3.7.3")
         self.geometry("1100x780")
         self.minsize(900, 660)
 
@@ -209,7 +209,7 @@ class CleanerGUI(ctk.CTk):
         self._load_icon()
         self._build_layout()
         self._refresh_dashboard()
-        self._log("欢迎使用 C盘清理大师 v3.7.1（扫描/清理双进度条 / 系统盘点 / 空间可视化 / 快照对比）")
+        self._log("欢迎使用 C盘清理大师 v3.7.3（扫描/清理双进度条 / 系统盘点 / 空间可视化 / 快照对比）")
 
     # ======================== 图标 ========================
 
@@ -262,7 +262,7 @@ class CleanerGUI(ctk.CTk):
             font=ctk.CTkFont(size=18, weight="bold"), text_color="#eaf2ff",
         ).pack(side="left")
         ctk.CTkLabel(
-            self._header, text="v3.7.1", font=ctk.CTkFont(size=10),
+            self._header, text="v3.7.3", font=ctk.CTkFont(size=10),
             text_color="#9fd8ff", fg_color="#16335f", corner_radius=6,
         ).pack(side="left", padx=(8, 0))
 
@@ -439,6 +439,18 @@ class CleanerGUI(ctk.CTk):
             ).pack(anchor="w", padx=16, pady=(14, 8))
         return f
 
+    def _compact_card(self, parent, title=None, **kw):
+        """概览页专用紧凑卡片：标题内边距更小，保证首屏容纳更多控件。"""
+        f = ctk.CTkFrame(
+            parent, fg_color=self.COLOR_BG_CARD, border_color=self.BORDER,
+            border_width=1, corner_radius=12, **kw)
+        if title:
+            ctk.CTkLabel(
+                f, text=title, font=ctk.CTkFont(size=12, weight="bold"),
+                text_color="#9fd8ff",
+            ).pack(anchor="w", padx=14, pady=(8, 4))
+        return f
+
     def _stat_card(self, parent, title, value):
         """创建一个统计数字卡片，返回带 _value_label 属性的框架。"""
         f = ctk.CTkFrame(
@@ -487,62 +499,91 @@ class CleanerGUI(ctk.CTk):
     # ======================== 概览（仪表盘）视图 ========================
 
     def _build_dashboard_view(self):
-        v = ctk.CTkFrame(self._view_container, fg_color="transparent")
+        # v3.7.3：概览页可滚动；快捷操作置顶常驻，进度/空间卡片压缩避免按钮被挤出视口
+        v = ctk.CTkScrollableFrame(self._view_container, fg_color="transparent")
         self._views["概览"] = v
 
-        prog = self._card(v, "任务进度")
-        prog.pack(fill="x", pady=(0, 14))
-        pg = ctk.CTkFrame(prog, fg_color="transparent")
-        pg.pack(fill="x")
-        pg.grid_columnconfigure(1, weight=1)
-        self._dash_eta = ctk.CTkLabel(
-            pg, text="就绪", font=ctk.CTkFont(size=10), text_color=self.MUTED)
-        self._dash_eta.grid(row=0, column=0, columnspan=3, sticky="e", padx=16, pady=(8, 0))
+        # 顶部快捷操作条：快速扫描等高频按钮始终可见
+        qa = ctk.CTkFrame(
+            v, fg_color=self.COLOR_BG_CARD, border_color=self.BORDER,
+            border_width=1, corner_radius=12)
+        qa.pack(fill="x", pady=(0, 10))
+        ctk.CTkLabel(
+            qa, text="快捷操作", font=ctk.CTkFont(size=12, weight="bold"),
+            text_color="#9fd8ff").pack(side="left", padx=(14, 10), pady=8)
+        self._dash_scan_btn = ctk.CTkButton(
+            qa, text="🔍 快速扫描", command=self._on_scan,
+            fg_color=self.COLOR_ACCENT, width=132, height=32)
+        self._dash_scan_btn.pack(side="left", padx=(0, 8), pady=8)
+        ctk.CTkButton(
+            qa, text="🚀 智能清理", command=self._on_smart_clean,
+            fg_color=self.COLOR_SUCCESS, width=132, height=32,
+        ).pack(side="left", padx=(0, 8), pady=8)
+        ctk.CTkButton(
+            qa, text="📊 空间分析", command=lambda: self._show_view("C盘分析"),
+            fg_color=self.COLOR_BG_FRAME, width=132, height=32,
+        ).pack(side="left", padx=(0, 8), pady=8)
+        ctk.CTkButton(
+            qa, text="🪄 C盘瘦身向导", command=self._on_slim_wizard,
+            fg_color="#3f51b5", width=132, height=32,
+        ).pack(side="left", padx=(0, 8), pady=8)
 
+        # 紧凑任务进度：标题与 ETA 同行，扫描 / 清理各一行
+        prog = self._compact_card(v)
+        prog.pack(fill="x", pady=(0, 10))
+        head = ctk.CTkFrame(prog, fg_color="transparent")
+        head.pack(fill="x", padx=14, pady=(8, 0))
+        ctk.CTkLabel(
+            head, text="任务进度", font=ctk.CTkFont(size=12, weight="bold"),
+            text_color="#9fd8ff").pack(side="left")
+        self._dash_eta = ctk.CTkLabel(
+            head, text="就绪", font=ctk.CTkFont(size=10), text_color=self.MUTED)
+        self._dash_eta.pack(side="right")
+
+        pg = ctk.CTkFrame(prog, fg_color="transparent")
+        pg.pack(fill="x", padx=12, pady=(4, 8))
+        pg.grid_columnconfigure(1, weight=1)
         ctk.CTkLabel(pg, text="扫描", width=34, anchor="w",
                      font=ctk.CTkFont(size=11), text_color=self.SUBTEXT
-                     ).grid(row=1, column=0, padx=(16, 4), pady=(6, 0))
+                     ).grid(row=0, column=0, pady=2)
         self._dash_scan_progress = ctk.CTkProgressBar(
-            pg, height=10, progress_color=self.COLOR_ACCENT, fg_color="#1b2440")
-        self._dash_scan_progress.grid(row=1, column=1, sticky="ew", pady=(6, 0))
+            pg, height=8, progress_color=self.COLOR_ACCENT, fg_color="#1b2440")
+        self._dash_scan_progress.grid(row=0, column=1, sticky="ew", padx=(4, 6), pady=2)
         self._dash_scan_progress.set(0)
         self._dash_scan_pct = ctk.CTkLabel(
-            pg, text="0%", width=42, font=ctk.CTkFont(size=10), text_color=self.MUTED)
-        self._dash_scan_pct.grid(row=1, column=2, padx=(6, 16), pady=(6, 0))
+            pg, text="0%", width=38, font=ctk.CTkFont(size=10), text_color=self.MUTED)
+        self._dash_scan_pct.grid(row=0, column=2, pady=2)
         self._dash_scan_status = ctk.CTkLabel(
-            pg, text="等待扫描", anchor="w", font=ctk.CTkFont(size=10),
+            pg, text="等待扫描", width=88, anchor="w", font=ctk.CTkFont(size=10),
             text_color=self.MUTED)
-        self._dash_scan_status.grid(row=2, column=0, columnspan=3,
-                                    sticky="ew", padx=16, pady=(2, 6))
+        self._dash_scan_status.grid(row=0, column=3, sticky="w", padx=(6, 4), pady=2)
 
         ctk.CTkLabel(pg, text="清理", width=34, anchor="w",
                      font=ctk.CTkFont(size=11), text_color=self.SUBTEXT
-                     ).grid(row=3, column=0, padx=(16, 4))
+                     ).grid(row=1, column=0, pady=2)
         self._dash_clean_progress = ctk.CTkProgressBar(
-            pg, height=10, progress_color=self.COLOR_SUCCESS, fg_color="#1b2440")
-        self._dash_clean_progress.grid(row=3, column=1, sticky="ew")
+            pg, height=8, progress_color=self.COLOR_SUCCESS, fg_color="#1b2440")
+        self._dash_clean_progress.grid(row=1, column=1, sticky="ew", padx=(4, 6), pady=2)
         self._dash_clean_progress.set(0)
         self._dash_clean_pct = ctk.CTkLabel(
-            pg, text="0%", width=42, font=ctk.CTkFont(size=10), text_color=self.MUTED)
-        self._dash_clean_pct.grid(row=3, column=2, padx=(6, 16))
+            pg, text="0%", width=38, font=ctk.CTkFont(size=10), text_color=self.MUTED)
+        self._dash_clean_pct.grid(row=1, column=2, pady=2)
         self._dash_clean_status = ctk.CTkLabel(
-            pg, text="等待清理", anchor="w", font=ctk.CTkFont(size=10),
+            pg, text="等待清理", width=88, anchor="w", font=ctk.CTkFont(size=10),
             text_color=self.MUTED)
-        self._dash_clean_status.grid(row=4, column=0, columnspan=3,
-                                     sticky="ew", padx=16, pady=(2, 10))
-
+        self._dash_clean_status.grid(row=1, column=3, sticky="w", padx=(6, 4), pady=2)
 
         top = ctk.CTkFrame(v, fg_color="transparent")
-        top.pack(fill="x", pady=(0, 14))
+        top.pack(fill="x", pady=(0, 10))
 
-        donut_card = self._card(top, "C 盘空间", width=320)
-        donut_card.pack(side="left", padx=(0, 14), fill="y")
+        donut_card = self._compact_card(top, "C 盘空间", width=208)
+        donut_card.pack(side="left", padx=(0, 10), fill="y")
         self._donut = tk.Canvas(
-            donut_card, width=180, height=180, bg=self.COLOR_BG_CARD, highlightthickness=0)
-        self._donut.pack(padx=16, pady=(8, 4))
+            donut_card, width=104, height=104, bg=self.COLOR_BG_CARD, highlightthickness=0)
+        self._donut.pack(padx=12, pady=(2, 0))
         self._donut_text = ctk.CTkLabel(
-            donut_card, text="", font=ctk.CTkFont(size=11), text_color=self.SUBTEXT)
-        self._donut_text.pack(pady=(0, 12))
+            donut_card, text="", font=ctk.CTkFont(size=10), text_color=self.SUBTEXT)
+        self._donut_text.pack(pady=(0, 6))
 
         stats = ctk.CTkFrame(top, fg_color="transparent")
         stats.pack(side="left", fill="both", expand=True)
@@ -554,53 +595,33 @@ class CleanerGUI(ctk.CTk):
         self._stat_used = self._stat_card(stats, "已用", "-")
         self._stat_free = self._stat_card(stats, "可用", "-")
         self._stat_recover = self._stat_card(stats, "可清理(估)", "扫描后显示")
-        self._stat_total.grid(row=0, column=0, padx=7, pady=7, sticky="nsew")
-        self._stat_used.grid(row=0, column=1, padx=7, pady=7, sticky="nsew")
-        self._stat_free.grid(row=1, column=0, padx=7, pady=7, sticky="nsew")
-        self._stat_recover.grid(row=1, column=1, padx=7, pady=7, sticky="nsew")
+        self._stat_total.grid(row=0, column=0, padx=6, pady=6, sticky="nsew")
+        self._stat_used.grid(row=0, column=1, padx=6, pady=6, sticky="nsew")
+        self._stat_free.grid(row=1, column=0, padx=6, pady=6, sticky="nsew")
+        self._stat_recover.grid(row=1, column=1, padx=6, pady=6, sticky="nsew")
 
         mid = ctk.CTkFrame(v, fg_color="transparent")
-        mid.pack(fill="x", pady=(0, 14))
+        mid.pack(fill="x", pady=(0, 10))
 
-        health = self._card(mid, "系统健康评分")
-        health.pack(side="left", padx=(0, 14), fill="both", expand=True)
+        health = self._compact_card(mid, "系统健康评分")
+        health.pack(side="left", padx=(0, 10), fill="both", expand=True)
         self._health_label = ctk.CTkLabel(
-            health, text="--", font=ctk.CTkFont(size=32, weight="bold"), text_color="#e6f0ff")
-        self._health_label.pack(padx=16, pady=(8, 0))
+            health, text="--", font=ctk.CTkFont(size=22, weight="bold"), text_color="#e6f0ff")
+        self._health_label.pack(padx=12, pady=(0, 0))
         self._health_desc = ctk.CTkLabel(
             health, text="扫描后评估", text_color=self.SUBTEXT, font=ctk.CTkFont(size=11),
-            wraplength=380, justify="left")
-        self._health_desc.pack(padx=16, pady=(2, 14))
+            wraplength=340, justify="left")
+        self._health_desc.pack(padx=12, pady=(2, 8))
 
-        qa = self._card(mid, "快捷操作")
-        qa.pack(side="left", fill="both", expand=True)
-        self._dash_scan_btn = ctk.CTkButton(
-            qa, text="🔍 快速扫描", command=self._on_scan,
-            fg_color=self.COLOR_ACCENT, width=150, height=36,
-        )
-        self._dash_scan_btn.pack(anchor="w", padx=16, pady=(10, 6))
-        ctk.CTkButton(
-            qa, text="🚀 智能清理", command=self._on_smart_clean,
-            fg_color=self.COLOR_SUCCESS, width=150, height=36,
-        ).pack(anchor="w", padx=16, pady=(0, 6))
-        ctk.CTkButton(
-            qa, text="📊 空间分析", command=lambda: self._show_view("C盘分析"),
-            fg_color=self.COLOR_BG_FRAME, width=150, height=36,
-        ).pack(anchor="w", padx=16, pady=(0, 6))
-        ctk.CTkButton(
-            qa, text="🪄 C盘瘦身向导", command=self._on_slim_wizard,
-            fg_color="#3f51b5", width=150, height=36,
-        ).pack(anchor="w", padx=16, pady=(0, 14))
-
-        tip = self._card(v, "使用建议")
-        tip.pack(fill="x")
+        tip = self._compact_card(mid, "使用建议")
+        tip.pack(side="left", fill="both", expand=True)
         ctk.CTkLabel(
             tip,
-            text="• 普通缓存清理无需管理员；WinSxS / 系统还原点 / 休眠文件等系统级清理请右键「以管理员身份运行」。\n"
-                 "• 隔离模式默认开启：清理文件先进入恢复站，可一键还原，绝不永久误删。\n"
-                 "• 定期使用「智能清理」可保持 C 盘清爽；大文件可在「文件迁移」中移动到其他盘。",
+            text="• 普通缓存清理无需管理员；系统级清理请右键「以管理员身份运行」。\n"
+                 "• 隔离模式默认开启：清理文件先进入恢复站，可一键还原。\n"
+                 "• 定期使用「智能清理」保持 C 盘清爽；大文件可在「文件迁移」中移动。",
             font=ctk.CTkFont(size=11), text_color=self.SUBTEXT, justify="left",
-        ).pack(anchor="w", padx=16, pady=(0, 14))
+        ).pack(anchor="w", padx=12, pady=(0, 8))
 
     def _refresh_dashboard(self):
         try:
@@ -712,11 +733,11 @@ class CleanerGUI(ctk.CTk):
 
     def _draw_donut(self, canvas, percent):
         canvas.delete("all")
-        w = canvas.winfo_width() or 180
-        h = canvas.winfo_height() or 180
+        w = canvas.winfo_width() or 104
+        h = canvas.winfo_height() or 104
         cx, cy = w // 2, h // 2
-        r = min(w, h) // 2 - 16
-        canvas.create_oval(cx - r, cy - r, cx + r, cy + r, outline=self.BORDER, width=16)
+        r = min(w, h) // 2 - 12
+        canvas.create_oval(cx - r, cy - r, cx + r, cy + r, outline=self.BORDER, width=12)
         extent = 359.999 * max(0.0, min(1.0, percent / 100.0))
         color = self.COLOR_ACCENT
         if percent >= 90:
@@ -725,10 +746,10 @@ class CleanerGUI(ctk.CTk):
             color = self.COLOR_WARNING
         canvas.create_arc(
             cx - r, cy - r, cx + r, cy + r, start=90, extent=-extent,
-            outline=color, width=16, style="arc")
-        canvas.create_text(cx, cy - 8, text=f"{percent:.0f}%", fill="#eaf2ff",
-                           font=("Segoe UI", 24, "bold"))
-        canvas.create_text(cx, cy + 18, text="已使用", fill=self.SUBTEXT, font=("Segoe UI", 10))
+            outline=color, width=12, style="arc")
+        canvas.create_text(cx, cy - 5, text=f"{percent:.0f}%", fill="#eaf2ff",
+                           font=("Segoe UI", 16, "bold"))
+        canvas.create_text(cx, cy + 12, text="已使用", fill=self.SUBTEXT, font=("Segoe UI", 9))
 
     def _on_smart_clean(self):
         self._smart_clean_pending = True
@@ -2175,7 +2196,7 @@ class CleanerGUI(ctk.CTk):
         about.pack(fill="x")
         ctk.CTkLabel(
             about,
-            text="C盘清理大师 v3.7.1\n安全清理，三层保护绝不误删系统文件\n"
+            text="C盘清理大师 v3.7.3\n安全清理，三层保护绝不误删系统文件\n"
                  "扫描机制：深度递归 + 环境变量展开 + 权限提示\n"
                  "界面：左侧分组导航 + 卡片分区 + 概览仪表盘",
             font=ctk.CTkFont(size=11), text_color="#a8c4e8", justify="left",
