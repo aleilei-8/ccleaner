@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""GUI 界面模块 v3.7.3
+"""GUI 界面模块 v3.7.4
 
-v3.7.3：快捷操作置顶常驻、进度与空间卡片压缩，修复概览页按钮被挤出视口的问题。
+v3.7.4：修复确认弹窗页脚被 body 挤成 1×1 导致「确定/取消」点不到的问题；v3.7.3 已将快捷操作置顶。
 
 v3.7：扫描/清理改为双进度条面板，支持全局连续清理进度、百分比、ETA 与取消。
 
@@ -68,6 +68,7 @@ class ConfirmDialog(ctk.CTkToplevel):
     类清单）时会把弹窗撑到超出屏幕高度，导致底部的「确定」按钮被挤出可视区、
     无法点击。本弹窗将长内容放进**可滚动主体**，把「确定 / 取消」按钮**固定
     在底部页脚**（永远可见），并限制窗口最大高度为屏幕 82%，彻底解决点不到的问题。
+    注意：footer 必须先于 body 打包，否则 body 的 expand 会把页脚挤成 1×1。
     """
 
     def __init__(self, master, title: str = "确认操作", message: str = "",
@@ -91,6 +92,12 @@ class ConfirmDialog(ctk.CTkToplevel):
             font=ctk.CTkFont(size=15, weight="bold"), text_color="#eaf2ff",
         ).pack(side="left", padx=18, pady=12)
 
+        # 底部固定按钮栏：必须先于 body 打包，否则 body 的 expand=True
+        # 会吃光剩余空间，把 footer 挤成 1×1，导致确定/取消按钮点不到。
+        footer = ctk.CTkFrame(self, fg_color="#161d33", corner_radius=0, height=62)
+        footer.pack(fill="x", side="bottom")
+        footer.pack_propagate(False)
+
         # 主体（可滚动，承载长文本，溢出时内部滚动而非撑大窗口）
         body = ctk.CTkScrollableFrame(self, fg_color="#0f1422")
         body.pack(fill="both", expand=True, padx=18, pady=14)
@@ -98,12 +105,7 @@ class ConfirmDialog(ctk.CTkToplevel):
             body, text=message, font=ctk.CTkFont(size=12),
             text_color="#cdd9f0", justify="left", anchor="nw",
             wraplength=540,
-        ).pack(anchor="nw", fill="both", expand=True)
-
-        # 底部固定按钮栏（side=bottom，始终在窗口底部可见）
-        footer = ctk.CTkFrame(self, fg_color="#161d33", corner_radius=0, height=62)
-        footer.pack(fill="x", side="bottom")
-        footer.pack_propagate(False)
+        ).pack(anchor="nw", fill="x", padx=4, pady=4)
         if not info_only:
             ctk.CTkButton(
                 footer, text=cancel_text, width=120, height=38,
@@ -168,7 +170,7 @@ class CleanerGUI(ctk.CTk):
     def __init__(self):
         super().__init__()
 
-        self.title("C盘清理大师 v3.7.3")
+        self.title("C盘清理大师 v3.7.4")
         self.geometry("1100x780")
         self.minsize(900, 660)
 
@@ -209,7 +211,7 @@ class CleanerGUI(ctk.CTk):
         self._load_icon()
         self._build_layout()
         self._refresh_dashboard()
-        self._log("欢迎使用 C盘清理大师 v3.7.3（扫描/清理双进度条 / 系统盘点 / 空间可视化 / 快照对比）")
+        self._log("欢迎使用 C盘清理大师 v3.7.4（扫描/清理双进度条 / 系统盘点 / 空间可视化 / 快照对比）")
 
     # ======================== 图标 ========================
 
@@ -262,7 +264,7 @@ class CleanerGUI(ctk.CTk):
             font=ctk.CTkFont(size=18, weight="bold"), text_color="#eaf2ff",
         ).pack(side="left")
         ctk.CTkLabel(
-            self._header, text="v3.7.3", font=ctk.CTkFont(size=10),
+            self._header, text="v3.7.4", font=ctk.CTkFont(size=10),
             text_color="#9fd8ff", fg_color="#16335f", corner_radius=6,
         ).pack(side="left", padx=(8, 0))
 
@@ -499,7 +501,7 @@ class CleanerGUI(ctk.CTk):
     # ======================== 概览（仪表盘）视图 ========================
 
     def _build_dashboard_view(self):
-        # v3.7.3：概览页可滚动；快捷操作置顶常驻，进度/空间卡片压缩避免按钮被挤出视口
+        # v3.7.4：概览页可滚动；快捷操作置顶常驻，进度/空间卡片压缩避免按钮被挤出视口
         v = ctk.CTkScrollableFrame(self._view_container, fg_color="transparent")
         self._views["概览"] = v
 
@@ -2196,7 +2198,7 @@ class CleanerGUI(ctk.CTk):
         about.pack(fill="x")
         ctk.CTkLabel(
             about,
-            text="C盘清理大师 v3.7.3\n安全清理，三层保护绝不误删系统文件\n"
+            text="C盘清理大师 v3.7.4\n安全清理，三层保护绝不误删系统文件\n"
                  "扫描机制：深度递归 + 环境变量展开 + 权限提示\n"
                  "界面：左侧分组导航 + 卡片分区 + 概览仪表盘",
             font=ctk.CTkFont(size=11), text_color="#a8c4e8", justify="left",
