@@ -490,6 +490,48 @@ class CleanerGUI(ctk.CTk):
         v = ctk.CTkFrame(self._view_container, fg_color="transparent")
         self._views["概览"] = v
 
+        prog = self._card(v, "任务进度")
+        prog.pack(fill="x", pady=(0, 14))
+        pg = ctk.CTkFrame(prog, fg_color="transparent")
+        pg.pack(fill="x")
+        pg.grid_columnconfigure(1, weight=1)
+        self._dash_eta = ctk.CTkLabel(
+            pg, text="就绪", font=ctk.CTkFont(size=10), text_color=self.MUTED)
+        self._dash_eta.grid(row=0, column=0, columnspan=3, sticky="e", padx=16, pady=(8, 0))
+
+        ctk.CTkLabel(pg, text="扫描", width=34, anchor="w",
+                     font=ctk.CTkFont(size=11), text_color=self.SUBTEXT
+                     ).grid(row=1, column=0, padx=(16, 4), pady=(6, 0))
+        self._dash_scan_progress = ctk.CTkProgressBar(
+            pg, height=10, progress_color=self.COLOR_ACCENT, fg_color="#1b2440")
+        self._dash_scan_progress.grid(row=1, column=1, sticky="ew", pady=(6, 0))
+        self._dash_scan_progress.set(0)
+        self._dash_scan_pct = ctk.CTkLabel(
+            pg, text="0%", width=42, font=ctk.CTkFont(size=10), text_color=self.MUTED)
+        self._dash_scan_pct.grid(row=1, column=2, padx=(6, 16), pady=(6, 0))
+        self._dash_scan_status = ctk.CTkLabel(
+            pg, text="等待扫描", anchor="w", font=ctk.CTkFont(size=10),
+            text_color=self.MUTED)
+        self._dash_scan_status.grid(row=2, column=0, columnspan=3,
+                                    sticky="ew", padx=16, pady=(2, 6))
+
+        ctk.CTkLabel(pg, text="清理", width=34, anchor="w",
+                     font=ctk.CTkFont(size=11), text_color=self.SUBTEXT
+                     ).grid(row=3, column=0, padx=(16, 4))
+        self._dash_clean_progress = ctk.CTkProgressBar(
+            pg, height=10, progress_color=self.COLOR_SUCCESS, fg_color="#1b2440")
+        self._dash_clean_progress.grid(row=3, column=1, sticky="ew")
+        self._dash_clean_progress.set(0)
+        self._dash_clean_pct = ctk.CTkLabel(
+            pg, text="0%", width=42, font=ctk.CTkFont(size=10), text_color=self.MUTED)
+        self._dash_clean_pct.grid(row=3, column=2, padx=(6, 16))
+        self._dash_clean_status = ctk.CTkLabel(
+            pg, text="等待清理", anchor="w", font=ctk.CTkFont(size=10),
+            text_color=self.MUTED)
+        self._dash_clean_status.grid(row=4, column=0, columnspan=3,
+                                     sticky="ew", padx=16, pady=(2, 10))
+
+
         top = ctk.CTkFrame(v, fg_color="transparent")
         top.pack(fill="x", pady=(0, 14))
 
@@ -549,47 +591,6 @@ class CleanerGUI(ctk.CTk):
             qa, text="🪄 C盘瘦身向导", command=self._on_slim_wizard,
             fg_color="#3f51b5", width=150, height=36,
         ).pack(anchor="w", padx=16, pady=(0, 14))
-
-        prog = self._card(v, "任务进度")
-        prog.pack(fill="x", pady=(0, 14))
-        pg = ctk.CTkFrame(prog, fg_color="transparent")
-        pg.pack(fill="x")
-        pg.grid_columnconfigure(1, weight=1)
-        self._dash_eta = ctk.CTkLabel(
-            pg, text="就绪", font=ctk.CTkFont(size=10), text_color=self.MUTED)
-        self._dash_eta.grid(row=0, column=0, columnspan=3, sticky="e", padx=16, pady=(8, 0))
-
-        ctk.CTkLabel(pg, text="扫描", width=34, anchor="w",
-                     font=ctk.CTkFont(size=11), text_color=self.SUBTEXT
-                     ).grid(row=1, column=0, padx=(16, 4), pady=(6, 0))
-        self._dash_scan_progress = ctk.CTkProgressBar(
-            pg, height=10, progress_color=self.COLOR_ACCENT, fg_color="#1b2440")
-        self._dash_scan_progress.grid(row=1, column=1, sticky="ew", pady=(6, 0))
-        self._dash_scan_progress.set(0)
-        self._dash_scan_pct = ctk.CTkLabel(
-            pg, text="0%", width=42, font=ctk.CTkFont(size=10), text_color=self.MUTED)
-        self._dash_scan_pct.grid(row=1, column=2, padx=(6, 16), pady=(6, 0))
-        self._dash_scan_status = ctk.CTkLabel(
-            pg, text="等待扫描", anchor="w", font=ctk.CTkFont(size=10),
-            text_color=self.MUTED)
-        self._dash_scan_status.grid(row=2, column=0, columnspan=3,
-                                    sticky="ew", padx=16, pady=(2, 6))
-
-        ctk.CTkLabel(pg, text="清理", width=34, anchor="w",
-                     font=ctk.CTkFont(size=11), text_color=self.SUBTEXT
-                     ).grid(row=3, column=0, padx=(16, 4))
-        self._dash_clean_progress = ctk.CTkProgressBar(
-            pg, height=10, progress_color=self.COLOR_SUCCESS, fg_color="#1b2440")
-        self._dash_clean_progress.grid(row=3, column=1, sticky="ew")
-        self._dash_clean_progress.set(0)
-        self._dash_clean_pct = ctk.CTkLabel(
-            pg, text="0%", width=42, font=ctk.CTkFont(size=10), text_color=self.MUTED)
-        self._dash_clean_pct.grid(row=3, column=2, padx=(6, 16))
-        self._dash_clean_status = ctk.CTkLabel(
-            pg, text="等待清理", anchor="w", font=ctk.CTkFont(size=10),
-            text_color=self.MUTED)
-        self._dash_clean_status.grid(row=4, column=0, columnspan=3,
-                                     sticky="ew", padx=16, pady=(2, 10))
 
         tip = self._card(v, "使用建议")
         tip.pack(fill="x")
