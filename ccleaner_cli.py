@@ -24,6 +24,7 @@ config/utils/quarantine/analyzer，无 GUI 依赖，可无界面运行）。
   health            11 因素健康度评分（100 分制 + 五档 + 针对性建议，只读）
   duplicates        三级哈希查找重复文件（只读，仅报告不删除）
   migrate-app       软件数据目录迁移：移到其他盘 + 目录联接回填（需管理员）
+  inventory         只读系统盘点：启动项/程序/计划任务/服务/驱动/页面文件/用户目录/大安装包
   open-gui          启动 CCleaner 图形界面（交互式，需 CCLEANER_HOME 或项目路径）
 
 所有命令支持 --json 输出结构化结果，方便 Agent 解析。
@@ -158,8 +159,10 @@ def cmd_scan(args):
 
 def cmd_clean(args):
     require_windows()
-    get_default_categories, Scanner, Cleaner, _ = _modules()
+    get_default_categories, Scanner, Cleaner, format_size = _modules()
     names = safe_category_names()
+    # v3.6：清理前后可用空间对比（借鉴 C盘清理精灵的"清理前/清理后可用"提示）
+    _total, _used, free_before = disk_usage(args.drive)
     scanner = Scanner()
     results = scanner.scan_categories(names)
     safe = {
@@ -169,14 +172,27 @@ def cmd_clean(args):
     dry = not args.yes
     cleaner = Cleaner()
     result = cleaner.clean_categories(safe, dry_run=dry, use_quarantine=not args.purge)
+    _total2, _used2, free_after = disk_usage(args.drive)
+    space = {
+        "before_free": free_before,
+        "after_free": free_after,
+        "actual_gain": free_after - free_before,
+    }
     if args.json:
         print(json.dumps({
             "dry_run": dry, "deleted": result.files_deleted,
             "freed": result.size_freed, "skipped": result.files_skipped,
             "quarantined": not args.purge,
+            "space": {
+                "before_free": space["before_free"], "after_free": space["after_free"],
+                "actual_gain": space["actual_gain"],
+            },
         }, ensure_ascii=False))
     else:
         print(result.summary())
+        print("清理前可用: %s → 清理后可用: %s（实际变化: %s%s）" % (
+            format_size(free_before), format_size(free_after),
+            "+" if space["actual_gain"] >= 0 else "", format_size(space["actual_gain"])))
         if dry:
             print("（以上为模拟结果，未实际删除。加 --yes 才真正清理；默认进入隔离区，可在恢复站还原。）")
         elif not args.purge:
@@ -385,6 +401,49 @@ def cmd_migrate_app(args):
     return 0 if ok else 1
 
 
+def cmd_inventory(args):
+    """只读系统盘点：启动项 / 程序 / 任务 / 服务 / 驱动 / 页面文件 / 用户目录 / 大安装包。"""
+    require_windows()
+    from inventory import collect_inventory, format_inventory_md, SECTIONS
+
+    sections = None
+    if args.sections:
+        sections = [s.strip() for s in args.sections.split(",") if s.strip()]
+        bad = [s for s in sections if s not in SECTIONS]
+        if bad:
+            print("未知 section: %s（可选: %s）" % (", ".join(bad), ", ".join(SECTIONS)))
+            return 2
+    progress = None if args.json else (
+        lambda name, pct: print("盘点中: %s (%d%%)" % (name, pct)))
+    report = collect_inventory(sections=sections, with_sizes=args.sizes,
+                               progress=progress)
+
+    if args.out:
+        with open(args.out, "w", encoding="utf-8") as fh:
+            fh.write(format_inventory_md(report))
+        print("已导出 Markdown 报告: %s" % args.out)
+
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False))
+    else:
+        s = report["summary"]
+        print("\n=== 系统盘点（只读，未修改任何设置）===")
+        print("已安装程序 %d | 启动项 %d | 计划任务 %d | 自动服务 %d | 驱动 %d" % (
+            s["programs"], s["startup"], s["tasks"], s["services"], s["drivers"]))
+        print("C 盘用户目录 %d 个 | C 盘页面文件 %d 个 | 大安装包 %d 个 | 卸载残留 %d 个" % (
+            s["shell_folders_on_c"], s["paging_on_c"],
+            s["large_installers"], s["uninstall_residuals"]))
+        for d in report.get("drives", []):
+            print("  %s %-8s 可用 %s/%s GB (%s%%)%s" % (
+                d["drive"], d["type"], d["free_gb"], d["total_gb"],
+                d["free_percent"], " — " + d["note"] if d.get("note") else ""))
+        if report.get("warnings"):
+            for w in report["warnings"]:
+                print("  ! " + w)
+        print("提示：禁用启动项/迁移页面文件/改用户目录均需单独确认并备份，本命令不会自动执行。")
+    return 0
+
+
 def cmd_open_gui(args):
     require_windows()
     # 优先使用技能包内自带的 GUI（已随技能合并，最可靠）
@@ -448,12 +507,18 @@ def main():
     sp.add_argument("src", help="要迁移的软件数据目录（绝对路径）")
     sp.add_argument("--drive", default="D:\\", help="目标盘符（默认 D:\\）")
     sp.add_argument("--json", action="store_true", help="输出 JSON")
+    sp = sub.add_parser("inventory")
+    sp.add_argument("--json", action="store_true", help="输出 JSON（便于 Agent 解析）")
+    sp.add_argument("--out", help="导出 Markdown 报告到指定路径")
+    sp.add_argument("--sections", help="只盘点指定章节，逗号分隔（如 programs,startup,paths）")
+    sp.add_argument("--sizes", action="store_true", help="估算程序/驱动目录大小（较慢）")
     args = p.parse_args()
     dispatch = {
         "status": cmd_status, "scan": cmd_scan, "clean": cmd_clean,
         "analyze": cmd_analyze, "snapshot": cmd_snapshot, "compare": cmd_compare,
         "explain": cmd_explain, "health": cmd_health, "duplicates": cmd_duplicates,
-        "migrate-app": cmd_migrate_app, "open-gui": cmd_open_gui,
+        "migrate-app": cmd_migrate_app, "inventory": cmd_inventory,
+        "open-gui": cmd_open_gui,
     }
     return dispatch[args.cmd](args)
 

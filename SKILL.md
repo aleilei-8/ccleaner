@@ -1,7 +1,7 @@
 ---
 name: ccleaner
 description: >-
-  Windows C 盘垃圾清理与磁盘分析工具（CCleaner）。当用户说"清理C盘""C盘满了""磁盘空间不足""磁盘清理""释放C盘空间""C盘爆红"，或需要分析 C 盘占用/大文件/重复文件/空文件夹时，加载此技能。提供安全的扫描与安全清理：默认仅处理安全类别（排除需管理员的高危系统命令类与默认关闭的高危缓存），默认隔离模式（先移入恢复站、可一键还原，绝不静默永久删除），不确认不删除。也可启动图形界面交互清理。仅支持 Windows。
+  Windows C 盘垃圾清理与磁盘分析工具（CCleaner）。当用户说"清理C盘""C盘满了""磁盘空间不足""磁盘清理""释放C盘空间""C盘爆红"，或需要分析 C 盘占用/大文件/重复文件/空文件夹，或要只读盘点启动项/已安装程序/驱动/页面文件/用户目录位置时，加载此技能。提供安全的扫描与安全清理：默认仅处理安全类别（排除需管理员的高危系统命令类与默认关闭的高危缓存），默认隔离模式（先移入恢复站、可一键还原，绝不静默永久删除），不确认不删除。只读盘点不会禁用启动项或停止服务。也可启动图形界面交互清理。仅支持 Windows。
 ---
 
 # CCleaner 技能（Windows C 盘清理与磁盘分析）
@@ -10,11 +10,11 @@ description: >-
 CCleaner 桌面项目（Python + CustomTkinter）。本技能包**同时内置**：
 
 - **无界面(headless)引擎** `engine/`（scanner/cleaner/config/utils/quarantine/analyzer/
-  systemtools/health/audit/snapshots/treemap/explain），可直接在 WorkBuddy 任务环境里运行，无需打开 GUI；
+  systemtools/health/audit/snapshots/treemap/explain/inventory），可直接在 WorkBuddy 任务环境里运行，无需打开 GUI；
 - **完整图形界面** `gui.py` / `main.py`（及其依赖模块 scanner/cleaner/config/utils/
-  quarantine/analyzer/systemtools/report/health/audit/snapshots/treemap/explain），支持交互式
-  深度清理、恢复站、分析迁移、健康度评分、社交缓存专清、C盘瘦身向导、目录矩形树图与
-  空间快照对比。
+  quarantine/analyzer/systemtools/report/health/audit/snapshots/treemap/explain/inventory），
+  支持交互式深度清理、恢复站、分析迁移、健康度评分、社交缓存专清、C盘瘦身向导、目录矩形树图、
+  空间快照对比与只读系统盘点。
 
 GUI 已修复「深度清理确认弹窗过长导致确定按钮点不到」的问题（长清单可滚动、按钮固定底部）。
 
@@ -77,7 +77,11 @@ python ccleaner_cli.py explain "AI 模型"
 # 9) 软件数据目录迁移：移到其他盘 + 目录联接回填（需管理员，失败自动回滚）
 python ccleaner_cli.py migrate-app "C:\Users\<user>\Documents\WeChat Files" --drive D:
 
-# 10) 启动图形界面交互清理（技能包已内置 GUI，直接运行即可）
+# 10) 只读系统盘点：启动项/程序/任务/服务/驱动/页面文件/用户目录/大安装包（不修改任何设置）
+python ccleaner_cli.py inventory --json
+python ccleaner_cli.py inventory --sections drives,paths,startup --out report.md
+
+# 11) 启动图形界面交互清理（技能包已内置 GUI，直接运行即可）
 python main.py
 #    也可经 CLI 启动（会优先使用技能包内自带的 GUI）：python ccleaner_cli.py open-gui
 ```
@@ -129,6 +133,20 @@ ccleaner/
 > 提示：本技能默认只读 + 隔离 + 需确认，已在开放平台场景里保持安全；如需更彻底的
 > 系统级清理（WinSxS/还原点/休眠文件/Windows.old），请在 GUI 中以管理员手动开启，
 > 不要在无人值守的 headless 流程里自动跑。
+
+## v3.6 新能力（借鉴 C盘清理精灵的干货）
+- **只读系统盘点**：`inventory` 命令 / GUI「系统盘点」页列出启动项（注册表+启动文件夹）、
+  已安装程序与安装目录、计划任务、自动启动服务、内核驱动与 DriverStore 驱动包、
+  页面文件和用户目录位置、>20MB 安装包与卸载残留、磁盘介质类型。
+  **全程只读**：不禁用启动项、不停服务、不删文件；可导出 JSON / Markdown。
+  计划任务在普通权限下可能读不到（TaskCache 拒绝访问），会给出警告，不伪造数据。
+- **清理前后空间对比**：CLI `clean` 的 JSON 增加 `space.before_free / after_free / actual_gain`，
+  GUI 完成清理后也在日志里显示净释放量——区分"扫描估算"与"真正释放"。
+- **C 盘告急横幅**：可用率低于 10% 时 GUI 顶部红色提醒，可直接跳到扫描或盘点页。
+- **盘点联动迁移**：迁移页「📋 从盘点选择」只列出位于 C 盘、且不在系统保护名单内的用户目录，
+  复用既有的 junction 无损迁移与失败回滚；不会移动 Program Files / Windows 目录。
+- **程序安装位置**：`systemtools.ProgramInfo` 新增 `install_location`，从注册表 InstallLocation
+  或卸载命令路径提取，供盘点与迁移判断使用。
 
 ## v3.5 新能力（借鉴 MangoDisk 的干货）
 - **只读分析**：空间分析阶段不再偷偷删除空文件夹，只报告；任何删除都必须走确认清单。

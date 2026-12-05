@@ -60,6 +60,22 @@ A safe, reliable Windows C-drive junk-file cleaner and disk toolkit, built with 
   for Ollama / LM Studio / Hugging Face / ComfyUI (off by default; never auto-cleaned by the
   headless "safe scan").
 
+### v3.6 highlights (inspired by C盘清理精灵)
+- **Read-only system inventory** — a new **System Inventory** page and `inventory` CLI command
+  list startup entries (registry + Startup folders), installed programs with install locations,
+  scheduled tasks, auto-start services, kernel drivers, page-file and user-folder locations,
+  large installers (>20 MB), uninstall leftovers and drive media types. Everything is **read-only**:
+  no startup item is disabled, no service stopped, no file deleted. Export to JSON or Markdown.
+- **Before/after free-space comparison** — both GUI and CLI now report free space before and
+  after cleaning, plus the actual net gain, so you can tell whether space was really reclaimed.
+- **Low-space warning** — when C-drive free space drops below 10%, an obvious red banner offers
+  an immediate scan and links to the inventory view to find what is eating the disk.
+- **Inventory-driven migration** — pick a user folder from the inventory results in the
+  File Migration page and reuse the existing junction-based, auto-rollback move. Protected
+  system/program directories are never offered.
+- **New CLI subcommand**: `python ccleaner_cli.py inventory --json` (also `--sections`,
+  `--sizes`, `--out report.md`).
+
 ## Installation
 
 ```bash
@@ -99,6 +115,8 @@ python ccleaner_cli.py explain "AI 模型"          # offline explanation of a r
 python ccleaner_cli.py health                    # 11-factor health score
 python ccleaner_cli.py duplicates                # duplicate files (read-only)
 python ccleaner_cli.py migrate-app <src> --drive D:
+python ccleaner_cli.py inventory                # read-only system inventory (startup/programs/drivers/paths)
+python ccleaner_cli.py inventory --sections drives,paths,startup --json --out report.md
 ```
 
 Add `--json` to any command for structured output. Snapshots live in

@@ -1,5 +1,11 @@
 # -*- coding: utf-8 -*-
-"""GUI 界面模块 v3.5
+"""GUI 界面模块 v3.6
+
+v3.6（借鉴 C盘清理精灵）：
+- 新增「系统盘点」只读页：启动项 / 已安装程序 / 计划任务 / 自动服务 / 内核驱动 /
+  页面文件与用户目录位置 / 大安装包与卸载残留 / 磁盘类型，可导出 JSON 与 Markdown；
+- 迁移页支持从盘点结果挑选用户目录，复用 junction 无损迁移；
+- 清理前后可用空间对比，以及 C 盘告急时的明显提醒。
 
 v3.5（借鉴 MangoDisk）：
 - 空间分析改为严格只读（不再在扫描阶段偷偷删空文件夹）；
@@ -15,7 +21,9 @@ v3.3 重构：
 """
 
 import os
+import re
 import sys
+import json
 import logging
 import threading
 import datetime
@@ -44,6 +52,7 @@ from snapshots import (
 )
 from treemap import squarify
 from explain import explain_category
+from inventory import collect_inventory, format_inventory_md
 
 logger = logging.getLogger(__name__)
 
@@ -134,7 +143,7 @@ class ConfirmDialog(ctk.CTkToplevel):
 
 
 class CleanerGUI(ctk.CTk):
-    """C盘清理大师主界面 v3.5。"""
+    """C盘清理大师主界面 v3.6。"""
 
     COLOR_ACCENT = "#1E88E5"
     COLOR_ACCENT_DK = "#0B3DA0"
@@ -155,7 +164,7 @@ class CleanerGUI(ctk.CTk):
     def __init__(self):
         super().__init__()
 
-        self.title("C盘清理大师 v3.5")
+        self.title("C盘清理大师 v3.6")
         self.geometry("1100x780")
         self.minsize(900, 660)
 
@@ -192,7 +201,7 @@ class CleanerGUI(ctk.CTk):
         self._load_icon()
         self._build_layout()
         self._refresh_dashboard()
-        self._log("欢迎使用 C盘清理大师 v3.5（空间可视化 / 快照对比 / 条目解读）")
+        self._log("欢迎使用 C盘清理大师 v3.6（系统盘点 / 空间可视化 / 快照对比 / 条目解读）")
 
     # ======================== 图标 ========================
 
@@ -245,7 +254,7 @@ class CleanerGUI(ctk.CTk):
             font=ctk.CTkFont(size=18, weight="bold"), text_color="#eaf2ff",
         ).pack(side="left")
         ctk.CTkLabel(
-            self._header, text="v3.3", font=ctk.CTkFont(size=10),
+            self._header, text="v3.6", font=ctk.CTkFont(size=10),
             text_color="#9fd8ff", fg_color="#16335f", corner_radius=6,
         ).pack(side="left", padx=(8, 0))
 
@@ -289,6 +298,19 @@ class CleanerGUI(ctk.CTk):
                 fg_color=self.COLOR_WARNING, command=self._relaunch_admin,
             ).pack(side="right", padx=14, pady=10)
 
+        # C 盘空间告急横幅（v3.6：可用率低于 10% 时自动显示）
+        self._low_space_banner = ctk.CTkFrame(self._content, fg_color="#4a1e1e", corner_radius=10)
+        self._low_space_label = ctk.CTkLabel(
+            self._low_space_banner, text="", font=ctk.CTkFont(size=12, weight="bold"),
+            text_color="#ffb4b4", justify="left")
+        self._low_space_label.pack(side="left", padx=14, pady=10)
+        ctk.CTkButton(
+            self._low_space_banner, text="立即扫描", width=100, height=30,
+            fg_color="#c62828", hover_color="#8e0000",
+            command=lambda: (self._show_view("清理"), self._on_scan()),
+        ).pack(side="right", padx=14, pady=10)
+        self._low_space_banner.pack_forget()
+
         # 视图容器
         self._view_container = ctk.CTkFrame(self._content, fg_color="transparent", corner_radius=0)
         self._view_container.pack(fill="both", expand=True, padx=18, pady=16)
@@ -306,6 +328,7 @@ class CleanerGUI(ctk.CTk):
         self._build_dashboard_view()
         self._build_clean_view()
         self._build_cdisk_view()
+        self._build_inventory_view()
         self._build_migrate_view()
         self._build_manage_view()
         self._build_restore_view()
@@ -340,8 +363,8 @@ class CleanerGUI(ctk.CTk):
 
         # 主菜单
         self._section_label(nav, "主 菜 单")
-        for key, icon in [("概览", "🏠"), ("清理", "🧹"), ("管理", "🛠"),
-                          ("恢复站", "♻️"), ("设置", "⚙️")]:
+        for key, icon in [("概览", "🏠"), ("清理", "🧹"), ("系统盘点", "🔎"),
+                          ("管理", "🛠"), ("恢复站", "♻️"), ("设置", "⚙️")]:
             self._make_nav_button(nav, key, icon, sub=False)
 
         # 分析工具（两个并列子菜单）
@@ -445,6 +468,9 @@ class CleanerGUI(ctk.CTk):
         self._current_view = name
         if name == "概览":
             self._refresh_dashboard()
+        elif name == "系统盘点":
+            if getattr(self, "_inventory_report", None) is None:
+                self._on_inventory_scan()
         elif name == "恢复站":
             self._refresh_restore_tab()
         elif name == "清理":
@@ -540,6 +566,16 @@ class CleanerGUI(ctk.CTk):
             score, desc, color = self._compute_health(pct, free)
             self._health_label.configure(text=str(score), text_color=color)
             self._health_desc.configure(text=desc)
+            # v3.6：C 盘空间告急提醒（可用率 < 10%）
+            free_pct = 100.0 - pct
+            if free_pct < 10:
+                self._low_space_label.configure(
+                    text=f"⚠ C 盘空间告急：仅剩 {format_size(free)}（可用 {free_pct:.1f}%）。"
+                         "建议立即扫描清理，或在「系统盘点」查看是谁在占空间。")
+                self._low_space_banner.pack(
+                    fill="x", padx=18, pady=(8, 0), before=self._view_container)
+            else:
+                self._low_space_banner.pack_forget()
         except Exception as e:
             logger.error("刷新仪表盘失败: %s", e)
 
@@ -886,6 +922,7 @@ class CleanerGUI(ctk.CTk):
                 self._log("已取消清理")
                 return
 
+        self._clean_free_before = get_disk_usage("C:\\")[2]
         self._log(f"开始清理 {len(selected)} 个类别（{'模拟' if self._dry_run_mode else '实际'}）...")
         threading.Thread(target=self._clean_worker, args=(selected,), daemon=True).start()
 
@@ -897,6 +934,9 @@ class CleanerGUI(ctk.CTk):
             )
             perms = self._scanner.get_permission_errors()
             report_path = generate_clean_report(result, self._scan_results, perms)
+            free_before = getattr(self, "_clean_free_before", 0)
+            free_after = get_disk_usage("C:\\")[2]
+            self._last_space = (free_before, free_after, free_after - free_before)
             self.after(0, lambda: self._on_clean_done(result, report_path))
         except Exception as e:
             self._log(f"清理异常: {e}")
@@ -905,6 +945,12 @@ class CleanerGUI(ctk.CTk):
         msg = result.summary().replace("\n", " | ")
         self._summary_label.configure(text=msg)
         self._log(msg)
+        space = getattr(self, "_last_space", None)
+        if space:
+            before, after, gain = space
+            self._log("空间变化：清理前可用 %s → 清理后可用 %s（净释放 %s%s）" % (
+                format_size(before), format_size(after),
+                "+" if gain >= 0 else "", format_size(gain)))
         self._log(f"HTML 报告已生成：{report_path}")
         if result.files_quarantined:
             self._log(f"⚠ {result.files_quarantined} 项已移入隔离区，可在「恢复站」一键恢复")
@@ -1236,6 +1282,244 @@ class CleanerGUI(ctk.CTk):
                 ).pack(anchor="w", padx=12, pady=1)
         self._log("空间快照对比完成（只读）")
 
+    # ======================== 系统盘点视图（只读） ========================
+
+    def _build_inventory_view(self):
+        """v3.6：只读系统盘点，展示启动项/程序/服务/驱动/路径/安装包/磁盘。"""
+        v = ctk.CTkFrame(self._view_container, fg_color="transparent")
+        self._views["系统盘点"] = v
+        self._inventory_report = None
+        self._inv_texts: Dict[str, ctk.CTkTextbox] = {}
+
+        head = self._card(v, "系统盘点 · 只读")
+        head.pack(fill="x", pady=(0, 12))
+        ctk.CTkLabel(
+            head,
+            text="借鉴 C盘清理精灵的启动项 / 程序搬家 / 驱动 / 页面文件能力，但只做清单与导出："
+                 "不会禁用启动项、不会停止服务、不会删除任何文件。",
+            font=ctk.CTkFont(size=11), text_color="#9fd8ff", wraplength=860, justify="left",
+        ).pack(anchor="w", padx=16, pady=(2, 8))
+        bar = ctk.CTkFrame(head, fg_color="transparent")
+        bar.pack(fill="x", padx=16, pady=(0, 6))
+        ctk.CTkButton(
+            bar, text="🔄 开始盘点", command=self._on_inventory_scan,
+            fg_color=self.COLOR_ACCENT, width=130, height=34,
+        ).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(
+            bar, text="💾 导出 JSON", command=lambda: self._export_inventory("json"),
+            fg_color=self.COLOR_BG_FRAME, width=120, height=34,
+        ).pack(side="left", padx=4)
+        ctk.CTkButton(
+            bar, text="📄 导出 Markdown", command=lambda: self._export_inventory("md"),
+            fg_color=self.COLOR_BG_FRAME, width=140, height=34,
+        ).pack(side="left", padx=4)
+        ctk.CTkButton(
+            bar, text="📂 打开选中位置", command=self._open_inventory_selected,
+            fg_color="#3f51b5", width=130, height=34,
+        ).pack(side="left", padx=4)
+        self._inv_status = ctk.CTkLabel(
+            bar, text="尚未盘点", font=ctk.CTkFont(size=11), text_color=self.SUBTEXT)
+        self._inv_status.pack(side="left", padx=12)
+        self._inv_progress = ctk.CTkProgressBar(head, height=8)
+        self._inv_progress.pack(fill="x", padx=16, pady=(0, 10))
+        self._inv_progress.set(0)
+
+        tabs = ctk.CTkTabview(v, fg_color=self.COLOR_BG_CARD, corner_radius=12)
+        tabs.pack(fill="both", expand=True)
+        self._inv_tabview = tabs
+        for name in ("概览", "启动项", "已安装程序", "自动服务", "内核驱动",
+                     "路径与页面文件", "安装包与残留", "磁盘"):
+            pane = tabs.add(name)
+            box = ctk.CTkTextbox(
+                pane, font=ctk.CTkFont(family="Consolas", size=11),
+                fg_color=self.COLOR_BG_DARK, text_color="#dbe7f5",
+                activate_scrollbars=True, wrap="none")
+            box.pack(fill="both", expand=True, padx=8, pady=8)
+            box.configure(state="disabled")
+            self._inv_texts[name] = box
+        self._inv_render(None)
+
+    def _inv_text_for(self, tab: str, r) -> str:
+        if r is None:
+            return "尚未执行盘点。点击上方「开始盘点」读取本机只读清单。\n"
+        if tab == "概览":
+            s = r.get("summary", {})
+            lines = ["系统盘点（只读）  生成时间: %s" % r.get("generated_at", ""), "",
+                     "已安装程序       %d" % s.get("programs", 0),
+                     "启动项           %d" % s.get("startup", 0),
+                     "计划任务         %d" % s.get("tasks", 0),
+                     "自动启动服务     %d" % s.get("services", 0),
+                     "驱动项           %d" % s.get("drivers", 0),
+                     "C 盘用户目录     %d" % s.get("shell_folders_on_c", 0),
+                     "C 盘页面文件     %d" % s.get("paging_on_c", 0),
+                     "大安装包(>20MB)  %d" % s.get("large_installers", 0),
+                     "卸载残留         %d" % s.get("uninstall_residuals", 0), "",
+                     "说明：以上项目仅列出，不会自动禁用/卸载/迁移。"]
+            for w in r.get("warnings", []):
+                lines.append("! " + w)
+            return "\n".join(lines)
+        if tab == "启动项":
+            rows = r.get("startup", [])
+            lines = ["%-32s %-18s %-24s %s" % ("名称", "类型", "位置", "命令")]
+            lines.append("-" * 120)
+            for x in rows:
+                lines.append("%-32s %-18s %-24s %s" % (
+                    x["name"][:31], x.get("kind", ""), x.get("location", "")[:23],
+                    x.get("command", "")[:60]))
+            lines += ["", "提示：注册表启动项禁用需先导出 .reg 备份，请在「管理」页操作。"]
+            return "\n".join(lines)
+        if tab == "已安装程序":
+            rows = r.get("programs", [])
+            lines = ["%-46s %-10s %-12s %s" % ("名称", "大小MB", "版本", "安装目录")]
+            lines.append("-" * 130)
+            for x in rows:
+                lines.append("%-46s %-10s %-12s %s" % (
+                    x["name"][:45], x.get("estimated_size_mb", ""),
+                    x.get("version", "")[:11], x.get("location", "")[:58]))
+            return "\n".join(lines)
+        if tab == "自动服务":
+            rows = r.get("services", [])
+            lines = ["%-36s %-38s %-6s %s" % ("服务名", "显示名", "启动", "映像路径")]
+            lines.append("-" * 130)
+            for x in rows:
+                lines.append("%-36s %-38s %-6s %s" % (
+                    x["name"][:35], x["display_name"][:37], x["start"],
+                    x.get("image_path", "")[:52]))
+            lines += ["", "警告：关键系统服务请勿手动禁用；本工具不会修改服务状态。"]
+            return "\n".join(lines)
+        if tab == "内核驱动":
+            rows = r.get("drivers", [])
+            lines = ["%-44s %-10s %-14s %s" % ("名称/驱动包", "大小MB", "来源", "路径")]
+            lines.append("-" * 130)
+            for x in rows[:300]:
+                lines.append("%-44s %-10s %-14s %s" % (
+                    x["name"][:43], x.get("size_mb", ""), x.get("source", ""),
+                    x.get("image_path", x.get("path", ""))[:52]))
+            return "\n".join(lines)
+        if tab == "路径与页面文件":
+            paths = r.get("paths", {})
+            lines = ["页面文件："]
+            for p in paths.get("paging_files", []):
+                lines.append("  %s  初始=%s 最大=%s  在C盘=%s" % (
+                    p["path"], p.get("initial_mb", ""), p.get("max_mb", ""),
+                    "是" if p.get("on_c") else "否"))
+            lines += ["", "用户目录（%d 项，其中 C 盘 %d 项）：" % (
+                len(paths.get("shell_folders", [])),
+                len(paths.get("shell_folders_on_c", [])))]
+            for p in paths.get("shell_folders", []):
+                lines.append("  %-26s %-7s %s" % (
+                    p["name"][:25], "C盘" if p.get("on_c") else "其他", p["path"]))
+            lines += ["", "提示：页面文件/用户目录迁移需重启且须显式确认，本工具只报告位置。"]
+            return "\n".join(lines)
+        if tab == "安装包与残留":
+            ins = r.get("installers", {})
+            lines = ["大安装包（>20MB，只读报告）："]
+            for x in ins.get("large_installers", []):
+                lines.append("  %10.1f MB  %s" % (x["size_mb"], x["path"]))
+            lines += ["", "卸载残留（注册表项还在、安装目录已消失）："]
+            for x in ins.get("uninstall_residuals", []):
+                lines.append("  %-42s %s" % (x["name"][:41], x["location"]))
+            return "\n".join(lines)
+        if tab == "磁盘":
+            lines = ["%-6s %-10s %12s %12s %9s  %s" % (
+                "盘符", "类型", "总容量GB", "可用GB", "可用率%", "提示")]
+            lines.append("-" * 100)
+            for x in r.get("drives", []):
+                lines.append("%-6s %-10s %12s %12s %9s  %s" % (
+                    x["drive"], x["type"], x["total_gb"], x["free_gb"],
+                    x["free_percent"], x.get("note", "")))
+            return "\n".join(lines)
+        return ""
+
+    def _inv_render(self, report):
+        for tab, box in getattr(self, "_inv_texts", {}).items():
+            try:
+                box.configure(state="normal")
+                box.delete("1.0", "end")
+                box.insert("1.0", self._inv_text_for(tab, report))
+                box.configure(state="disabled")
+            except Exception as e:
+                logger.debug("渲染盘点页失败 %s: %s", tab, e)
+
+    def _on_inventory_scan(self):
+        """后台执行只读盘点，UI 实时更新进度。"""
+        if getattr(self, "_inventory_running", False):
+            return
+        self._inventory_running = True
+        self._inv_status.configure(text="正在盘点…")
+        self._inv_progress.set(0)
+
+        def worker():
+            def progress(name, pct):
+                self.after(0, lambda: (
+                    self._inv_progress.set(pct / 100.0),
+                    self._inv_status.configure(text="读取 %s (%d%%)" % (name, pct))))
+            try:
+                report = collect_inventory(progress=progress)
+            except Exception as e:
+                self.after(0, lambda: self._inv_status.configure(text="盘点失败: %s" % e))
+                return
+            self.after(0, lambda: self._inv_finished(report))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _inv_finished(self, report):
+        self._inventory_running = False
+        self._inventory_report = report
+        self._inv_progress.set(1)
+        s = report.get("summary", {})
+        self._inv_status.configure(
+            text="完成：程序 %d / 启动项 %d / 服务 %d / 驱动 %d" % (
+                s.get("programs", 0), s.get("startup", 0),
+                s.get("services", 0), s.get("drivers", 0)))
+        self._inv_render(report)
+        self._log("系统盘点完成（只读，未修改任何设置）")
+
+    def _export_inventory(self, kind: str):
+        report = getattr(self, "_inventory_report", None)
+        if report is None:
+            self._inv_status.configure(text="请先执行盘点")
+            return
+        if kind == "json":
+            path = filedialog.asksaveasfilename(
+                title="导出盘点 JSON", defaultextension=".json",
+                filetypes=[("JSON", "*.json")], initialfile="ccleaner_inventory.json")
+            if not path:
+                return
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(report, fh, ensure_ascii=False, indent=2)
+        else:
+            path = filedialog.asksaveasfilename(
+                title="导出盘点报告", defaultextension=".md",
+                filetypes=[("Markdown", "*.md")], initialfile="ccleaner_inventory.md")
+            if not path:
+                return
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(format_inventory_md(report))
+        self._inv_status.configure(text="已导出: " + path)
+
+    def _open_inventory_selected(self):
+        """从当前选中行里提取路径并打开其所在目录（只读）。"""
+        try:
+            tab = self._inv_tabview.get()
+            box = self._inv_texts.get(tab)
+            if box is None:
+                return
+            idx = box.index("insert")
+            line = box.get(f"{idx} linestart", f"{idx} lineend")
+            m = re.search(r"[A-Za-z]:\\[^\s|]+", line)
+            if not m:
+                self._inv_status.configure(text="当前行未找到路径，请把光标移到含路径的行")
+                return
+            path = m.group().rstrip(".,;:")
+            target = os.path.dirname(path) if os.path.isfile(path) else path
+            if os.path.isdir(target):
+                os.startfile(target)
+            else:
+                self._inv_status.configure(text="路径不存在: " + target)
+        except Exception as e:
+            self._inv_status.configure(text="打开失败: %s" % e)
+
     # ======================== 文件迁移视图 ========================
 
     def _build_migrate_view(self):
@@ -1266,6 +1550,10 @@ class CleanerGUI(ctk.CTk):
         ctk.CTkButton(
             row2, text="🔗 软件数据迁移", command=self._choose_app_dir,
             fg_color="#3f51b5", width=150, height=34,
+        ).pack(side="left", padx=8)
+        ctk.CTkButton(
+            row2, text="📋 从盘点选择", command=self._choose_from_inventory,
+            fg_color="#00695c", width=130, height=34,
         ).pack(side="left", padx=8)
         self._migrate_status = ctk.CTkLabel(
             row2, text="", font=ctk.CTkFont(size=11), text_color="#9be7a0")
@@ -1325,6 +1613,64 @@ class CleanerGUI(ctk.CTk):
             self.after(0, lambda: self._set_migrate_status(
                 f"迁移失败：{msg}", error=True))
             self._log(f"迁移失败：{path}（{msg}）")
+
+    def _choose_from_inventory(self):
+        """v3.6：从只读盘点结果里挑选 C 盘用户目录，复用 junction 无损迁移。
+
+        只列出存在、位于 C 盘且不在系统保护名单内的目录；不会自动执行迁移，
+        仍需用户点「开始迁移」并走既有确认流程。
+        """
+        report = getattr(self, "_inventory_report", None)
+        if report is None:
+            self._set_migrate_status("请先到「系统盘点」执行盘点，再从结果中选择目录", error=True)
+            self._show_view("系统盘点")
+            return
+        candidates = []
+        for p in report.get("programs", []):
+            loc = p.get("location", "")
+            if (loc.lower().startswith("c:\\") and os.path.isdir(loc)
+                    and not self._is_system_or_protected(loc)):
+                candidates.append((p.get("name", ""), loc, "程序目录"))
+        for f in report.get("paths", {}).get("shell_folders_on_c", []):
+            loc = f.get("path", "")
+            if (loc.lower().startswith("c:\\") and os.path.isdir(loc)
+                    and not self._is_system_or_protected(loc)):
+                candidates.append((f.get("name", ""), loc, "用户目录"))
+        if not candidates:
+            self._set_migrate_status("盘点结果里没有可安全迁移的 C 盘目录", error=True)
+            return
+
+        dlg = ctk.CTkToplevel(self)
+        dlg.title("从盘点结果选择迁移目录（只读清单）")
+        dlg.geometry("780x540")
+        dlg.transient(self)
+        dlg.lift()
+        ctk.CTkLabel(
+            dlg, text="仅列出位于 C 盘、且不在系统保护名单内的目录。选择后仍需确认才会迁移。",
+            font=ctk.CTkFont(size=11), text_color="#9fd8ff",
+        ).pack(anchor="w", padx=16, pady=(14, 6))
+        frame = ctk.CTkScrollableFrame(dlg, fg_color=self.COLOR_BG_CARD)
+        frame.pack(fill="both", expand=True, padx=14, pady=(0, 14))
+        for name, loc, kind in candidates[:150]:
+            row = ctk.CTkFrame(frame, fg_color=self.COLOR_BG_FRAME, corner_radius=8)
+            row.pack(fill="x", padx=6, pady=3)
+            ctk.CTkLabel(
+                row, text=f"{name}  [{kind}]\n{loc}", font=ctk.CTkFont(size=11),
+                text_color="#dbe7f5", justify="left", wraplength=600,
+            ).pack(side="left", padx=10, pady=6)
+            ctk.CTkButton(
+                row, text="选择", width=64, height=28,
+                fg_color=self.COLOR_ACCENT,
+                command=lambda p=loc, w=dlg: self._pick_inventory_path(w, p),
+            ).pack(side="right", padx=10, pady=6)
+
+    def _pick_inventory_path(self, dialog, path: str):
+        self._migrate_selected_path = path
+        self._migrate_selected_label.configure(
+            text=os.path.basename(path) or path, text_color="#e6f0ff")
+        self._set_migrate_status("已从盘点选择：" + path)
+        self._log(f"从盘点选择迁移目录：{path}")
+        dialog.destroy()
 
     def _choose_app_dir(self):
         """软件数据整目录迁移：移动到其他盘 + 目录联接回填，软件无感知。"""
@@ -1646,7 +1992,7 @@ class CleanerGUI(ctk.CTk):
         about.pack(fill="x")
         ctk.CTkLabel(
             about,
-            text="C盘清理大师 v3.3\n安全清理，三层保护绝不误删系统文件\n"
+            text="C盘清理大师 v3.6\n安全清理，三层保护绝不误删系统文件\n"
                  "扫描机制：深度递归 + 环境变量展开 + 权限提示\n"
                  "界面：左侧分组导航 + 卡片分区 + 概览仪表盘",
             font=ctk.CTkFont(size=11), text_color="#a8c4e8", justify="left",

@@ -71,6 +71,7 @@ class ProgramInfo:
     registry_key: str = ""  # 注册表子键路径（用于定位）
     estimated_size_mb: int = 0
     registry_root: str = ""  # HKLM / HKCU
+    install_location: str = ""  # 安装目录（v3.6：用于程序搬家/占用盘点）
 
 
 @dataclass
@@ -153,6 +154,14 @@ def _read_program_info(self_root, subkey, prog_key_name, prog_key) -> Optional[P
             size_mb = 0
 
         root_name = "HKLM" if self_root == winreg.HKEY_LOCAL_MACHINE else "HKCU"
+        install_loc = _get("InstallLocation", "")
+        if not install_loc and uninstall_str:
+            # 从 "C:\path\unins000.exe" / '"C:\path\uninstall.exe" /S' 提取安装目录
+            m = re.match(r'^\s*"([^"]+)"', uninstall_str) or re.match(r"^\s*([^\s]+\.exe)", uninstall_str, re.I)
+            if m:
+                candidate = os.path.dirname(m.group(1))
+                if len(candidate) > 3 and os.path.isdir(candidate):
+                    install_loc = candidate
         return ProgramInfo(
             name=name,
             publisher=publisher,
@@ -161,6 +170,7 @@ def _read_program_info(self_root, subkey, prog_key_name, prog_key) -> Optional[P
             registry_key=prog_key_name,
             estimated_size_mb=size_mb,
             registry_root=root_name,
+            install_location=str(install_loc).strip('"'),
         )
     except OSError:
         return None

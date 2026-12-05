@@ -12,6 +12,7 @@ ccleaner/
 ├── gui.py / main.py    # 图形界面（含 v3.5 矩形树图/快照对比/条目解读）
 ├── scanner/cleaner/config/utils/quarantine/analyzer/systemtools/report/health/audit.py
 ├── snapshots.py / treemap.py / explain.py  # v3.5 空间快照 / 矩形树图 / 离线解读
+├── inventory.py                       # v3.6 只读系统盘点（启动项/程序/服务/驱动/路径）
 ├── app_icon.ico/png    # 应用图标
 ├── requirements.txt    # GUI 侧依赖：customtkinter / psutil / Pillow（headless 纯标准库）
 ├── README.md           # 项目说明
@@ -45,6 +46,7 @@ python ccleaner_cli.py duplicates --json :: 三级哈希重复文件报告（只
 python ccleaner_cli.py snapshot --json  :: 空间快照（只读）
 python ccleaner_cli.py compare --json   :: 对比最近两份快照（只读）
 python ccleaner_cli.py explain "AI 模型" :: 离线解读清理规则
-python -m unittest test_v3 test_v34 test_v35 -v :: 51 项回归测试
+python ccleaner_cli.py inventory --json :: v3.6 只读系统盘点（不修改任何设置）
+python -m unittest test_v3 test_v34 test_v35 test_v36 -v :: 63 项回归测试
 python main.py                       :: 启动图形界面（需先 pip install -r requirements.txt）
 ```
