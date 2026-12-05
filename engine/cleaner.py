@@ -108,6 +108,8 @@ class Cleaner:
         self._lock = threading.Lock()
         self._is_cleaning: bool = False
         self._progress_callback: Optional[Callable[[int, int, str], None]] = None
+        self._progress_done: int = 0
+        self._progress_total: int = 0
         self._cancelled: bool = False
 
     def set_progress_callback(self, callback: Callable[[int, int, str], None]):
@@ -125,12 +127,18 @@ class Cleaner:
         return self._is_cleaning
 
     def _report_progress(self, current: int, total: int, info: str):
-        """报告清理进度。"""
+        """报告清理进度（跨类别累计，单调不回退）。"""
         if self._progress_callback:
+            total = max(1, total)
+            current = max(0, min(current, total))
             try:
                 self._progress_callback(current, total, info)
             except Exception as e:
                 logger.warning("进度回调异常: %s", e)
+
+    def _advance_progress(self, units: int = 1):
+        """完成一个类别后推进全局进度基线。"""
+        self._progress_done += units
 
     # ======================== 安全保护 ========================
 
@@ -467,6 +475,7 @@ class Cleaner:
 
         self._is_cleaning = True
         self._cancelled = False
+        self._progress_done = 0
         result = CleanResult(dry_run=dry_run)
 
         try:
@@ -489,6 +498,15 @@ class Cleaner:
                 else:
                     file_categories[category_name] = category
 
+            # 全局进度：文件/目录按条目计数，回收站与系统命令各占 1 个单位
+            self._progress_total = (
+                sum(len(c.files) for c in file_categories.values())
+                + sum(len(c.files) for c in dir_categories.values())
+                + (1 if recycle_category else 0)
+                + len(command_categories)
+            )
+            self._report_progress(0, self._progress_total, "准备清理…")
+
             # 1. 处理普通文件类别
             for cat_idx, (category_name, category) in enumerate(file_categories.items()):
                 if self._cancelled:
@@ -503,14 +521,21 @@ class Cleaner:
 
             # 3. 处理回收站（Shell API）——回收站本身已可恢复，不走隔离
             if recycle_category and not self._cancelled:
+                self._report_progress(
+                    self._progress_done + 1, self._progress_total, "回收站：正在清空…")
                 self._clean_recycle_bin(recycle_category, result, dry_run)
+                self._advance_progress(1)
 
             # 4. 处理系统命令类别（WinSxS / 还原点 / 休眠 / Windows.old）
             for cat_idx, (category_name, category) in enumerate(command_categories.items()):
                 if self._cancelled:
                     break
+                self._report_progress(
+                    self._progress_done + 1, self._progress_total, f"{category_name}：执行中…")
                 self._clean_one_command_category(category_name, category, result, dry_run)
+                self._advance_progress(1)
 
+            self._report_progress(self._progress_total, self._progress_total, "清理完成")
         finally:
             self._is_cleaning = False
             self._cancelled = False
@@ -558,9 +583,14 @@ class Cleaner:
             else:
                 cat_skipped += 1
 
-            if file_idx % 50 == 0 or file_idx == total - 1:
-                self._report_progress(file_idx + 1, total, f"{category_name}: {file_path}")
+            if file_idx % 20 == 0 or file_idx == total - 1:
+                self._report_progress(
+                    self._progress_done + file_idx + 1,
+                    self._progress_total or total,
+                    f"{category_name}：{os.path.basename(file_path) or file_path}",
+                )
 
+        self._advance_progress(total)
         result.files_deleted += cat_deleted
         result.size_freed += cat_freed
         result.files_skipped += cat_skipped
@@ -594,8 +624,13 @@ class Cleaner:
                     cat_deleted += 1
             else:
                 cat_skipped += 1
-            self._report_progress(idx + 1, total, f"{category_name}: {dir_path}")
+            self._report_progress(
+                self._progress_done + idx + 1,
+                self._progress_total or total,
+                f"{category_name}：{os.path.basename(dir_path.rstrip(os.sep)) or dir_path}",
+            )
 
+        self._advance_progress(total)
         result.files_deleted += cat_deleted
         result.size_freed += cat_freed
         result.files_skipped += cat_skipped

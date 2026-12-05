@@ -128,6 +128,46 @@ class GUITests(unittest.TestCase):
         for method in ("_build_inventory_view", "_on_inventory_scan",
                        "_inv_render", "_export_inventory", "_choose_from_inventory"):
             self.assertTrue(hasattr(gui.CleanerGUI, method), method)
+        for method in ("_on_clean_progress", "_on_clean_button",
+                       "_eta_text", "_short"):
+            self.assertTrue(hasattr(gui.CleanerGUI, method), method)
+
+
+class ProgressTests(unittest.TestCase):
+    def test_clean_progress_is_global_and_monotonic(self):
+        import tempfile
+        from scanner import ScanCategory
+        from cleaner import Cleaner
+
+        with tempfile.TemporaryDirectory() as d:
+            paths = []
+            for i in range(6):
+                p = os.path.join(d, "p%d.tmp" % i)
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write("x")
+                paths.append(p)
+            cat_a = ScanCategory(name="A", description="", files=paths[:3],
+                                 total_size=3, file_count=3, tab="quick")
+            cat_b = ScanCategory(name="B", description="", files=paths[3:],
+                                 total_size=3, file_count=3, tab="quick")
+            seen = []
+            cleaner = Cleaner()
+            cleaner.set_progress_callback(lambda c, t, i: seen.append((c, t, i)))
+            result = cleaner.clean_categories(
+                {"A": cat_a, "B": cat_b}, dry_run=True, use_quarantine=True)
+            self.assertTrue(result.dry_run)
+            self.assertEqual(seen[-1][0], seen[-1][1])
+            currents = [x[0] for x in seen]
+            self.assertEqual(currents, sorted(currents))
+            self.assertGreaterEqual(seen[-1][1], 6)
+            self.assertIn("清理完成", seen[-1][2])
+
+    def test_eta_text(self):
+        import datetime
+        import gui
+        self.assertEqual(gui.CleanerGUI._eta_text(None, 0.5), "计算中…")
+        self.assertEqual(gui.CleanerGUI._eta_text(
+            datetime.datetime.now(), 1), "已完成")
 
 
 if __name__ == "__main__":
