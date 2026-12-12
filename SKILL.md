@@ -1,7 +1,12 @@
 ---
 name: ccleaner
+version: 3.7.8
+display_name: "C盘清理大师"
+display_name_en: "CCleaner - Windows C Drive Cleaner"
 description: >-
   Windows C 盘垃圾清理与磁盘分析工具（CCleaner）。当用户说"清理C盘""C盘满了""磁盘空间不足""磁盘清理""释放C盘空间""C盘爆红"，或需要分析 C 盘占用/大文件/重复文件/空文件夹，或要只读盘点启动项/已安装程序/驱动/页面文件/用户目录位置时，加载此技能。提供安全的扫描与安全清理：默认仅处理安全类别（排除需管理员的高危系统命令类与默认关闭的高危缓存），默认隔离模式（先移入恢复站、可一键还原，绝不静默永久删除），不确认不删除。只读盘点不会禁用启动项或停止服务。也可启动图形界面交互清理。仅支持 Windows。
+description_zh: "Windows C 盘安全清理与磁盘分析工具。支持安全扫描、确认清单、隔离恢复、批量清理、大文件与目录盘点、启动项及页面文件只读分析；默认不永久删除、不确认不执行。"
+description_en: "Safe Windows C-drive cleanup and disk analysis. Scans junk files, requires confirmation before cleaning, quarantines files for one-click restore, and provides read-only inventory of large files, directories, startup items and pagefile settings."
 ---
 
 # CCleaner 技能（Windows C 盘清理与磁盘分析）
