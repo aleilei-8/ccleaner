@@ -1,8 +1,11 @@
 # -*- coding: utf-8 -*-
-"""配置管理模块 v3.0
+"""配置管理模块 v3.7.7
 
 定义所有清理类别、保护规则和自动清理设置。
 所有路径和规则集中管理，便于维护和扩展。
+
+v3.7.7：新增 360安全浏览器 / QQ浏览器 / Windows小组件 / 腾讯视频 / QQ音乐 内核缓存规则，
+仅针对真正的缓存子目录，绝不纳入 Extensions 扩展、Application 程序目录、小程序包与聊天数据库。
 
 v3.0 更新：
 - 每个类别新增 clean_target（files 逐个删 / dir 整目录删 / shell 回收站）
@@ -99,6 +102,65 @@ def get_default_categories() -> Dict[str, Dict]:
             "scan_mode": "deep",
             "tab": "quick",
             "default_enabled": True,
+        },
+        "360 安全浏览器缓存": {
+            "paths": [
+                "%APPDATA%\\360se6\\User Data\\Default\\Cache",
+                "%APPDATA%\\360se6\\User Data\\Default\\Code Cache",
+                "%APPDATA%\\360se6\\User Data\\Default\\Service Worker\\CacheStorage",
+            ],
+            "description": "360安全浏览器内核缓存（不碰 Application 程序目录与扩展）",
+            "clean_target": "dir",
+            "scan_mode": "deep",
+            "tab": "quick",
+            "default_enabled": True,
+        },
+        "QQ 浏览器缓存": {
+            "paths": [
+                "%LOCALAPPDATA%\\Tencent\\QQBrowser\\User Data\\Default\\Cache",
+                "%LOCALAPPDATA%\\Tencent\\QQBrowser\\User Data\\Default\\Code Cache",
+                "%LOCALAPPDATA%\\Tencent\\QQBrowser\\User Data\\Default\\Network",
+            ],
+            "description": "QQ浏览器内核缓存（不碰 Extensions 扩展与配置）",
+            "clean_target": "dir",
+            "scan_mode": "deep",
+            "tab": "quick",
+            "default_enabled": True,
+        },
+        "Windows 小组件缓存": {
+            "paths": [
+                "%LOCALAPPDATA%\\Packages\\MicrosoftWindows.Client.WebExperience_cw5n1h2txyewy\\LocalCache",
+                "%LOCALAPPDATA%\\Packages\\MicrosoftWindows.Client.WebExperience_cw5n1h2txyewy\\LocalState",
+            ],
+            "description": "Windows Widgets 小组件缓存（可自动重建）",
+            "clean_target": "dir",
+            "scan_mode": "deep",
+            "tab": "quick",
+            "default_enabled": True,
+        },
+        "腾讯视频缓存": {
+            "paths": [
+                "%APPDATA%\\Tencent\\QQLive\\Webkit3\\Cache",
+                "%APPDATA%\\Tencent\\QQLive\\Bugly\\reports",
+            ],
+            "description": "腾讯视频 Webkit3 内核缓存与崩溃报告（不碰小程序包/播放器SDK）",
+            "clean_target": "dir",
+            "scan_mode": "deep",
+            "tab": "deep",
+            "default_enabled": True,
+            "social_tier": "advice",
+        },
+        "QQ 音乐缓存": {
+            "paths": [
+                "%APPDATA%\\Tencent\\QQMusic\\gs_webview_data\\EBWebView",
+                "%APPDATA%\\Tencent\\QQMusic\\WNS",
+            ],
+            "description": "QQ音乐 WebView 缓存（不碰 wmpf 小程序框架）",
+            "clean_target": "dir",
+            "scan_mode": "deep",
+            "tab": "deep",
+            "default_enabled": True,
+            "social_tier": "advice",
         },
         "Firefox 浏览器缓存": {
             "paths": ["%LOCALAPPDATA%\\Mozilla\\Firefox\\Profiles"],
