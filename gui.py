@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
-"""GUI 界面模块 v3.7.7
+"""GUI 界面模块 v3.7.8
 
-v3.7.7：新增 360安全浏览器/QQ浏览器/Windows小组件/腾讯视频/QQ音乐 内核缓存规则（约60MB，仅真缓存目录）。
+v3.7.8：新增 华为日志/USOShared/360沙箱 真实缓存规则（约1.05GB）；概览页新增「本次可清约 X」汇总横幅，
+        把散落小项合并成一个醒目口径，勾选实时联动，清理页摘要同步该口径，杜绝"扫描很多、实清很少"的数字落差。
 v3.7.6：恢复站分页渲染（修复上千项撑爆画布导致操作卡片空白），新增一键全部恢复/按大小排序；深度清理默认勾选全部可恢复大项；v3.7.5 区分「本次可清 / 总扫描」。
 
 v3.7：扫描/清理改为双进度条面板，支持全局连续清理进度、百分比、ETA 与取消。
@@ -171,7 +172,7 @@ class CleanerGUI(ctk.CTk):
     def __init__(self):
         super().__init__()
 
-        self.title("C盘清理大师 v3.7.7")
+        self.title("C盘清理大师 v3.7.8")
         self.geometry("1100x780")
         self.minsize(900, 660)
 
@@ -212,7 +213,7 @@ class CleanerGUI(ctk.CTk):
         self._load_icon()
         self._build_layout()
         self._refresh_dashboard()
-        self._log("欢迎使用 C盘清理大师 v3.7.7（扫描/清理双进度条 / 系统盘点 / 空间可视化 / 快照对比）")
+        self._log("欢迎使用 C盘清理大师 v3.7.8（扫描/清理双进度条 / 系统盘点 / 空间可视化 / 快照对比）")
 
     # ======================== 图标 ========================
 
@@ -265,7 +266,7 @@ class CleanerGUI(ctk.CTk):
             font=ctk.CTkFont(size=18, weight="bold"), text_color="#eaf2ff",
         ).pack(side="left")
         ctk.CTkLabel(
-            self._header, text="v3.7.7", font=ctk.CTkFont(size=10),
+            self._header, text="v3.7.8", font=ctk.CTkFont(size=10),
             text_color="#9fd8ff", fg_color="#16335f", corner_radius=6,
         ).pack(side="left", padx=(8, 0))
 
@@ -502,7 +503,7 @@ class CleanerGUI(ctk.CTk):
     # ======================== 概览（仪表盘）视图 ========================
 
     def _build_dashboard_view(self):
-        # v3.7.7：概览页可滚动；快捷操作置顶常驻，进度/空间卡片压缩避免按钮被挤出视口
+        # v3.7.8：概览页可滚动；快捷操作置顶常驻，进度/空间卡片压缩避免按钮被挤出视口
         v = ctk.CTkScrollableFrame(self._view_container, fg_color="transparent")
         self._views["概览"] = v
 
@@ -576,6 +577,18 @@ class CleanerGUI(ctk.CTk):
             text_color=self.MUTED)
         self._dash_clean_status.grid(row=1, column=3, sticky="w", padx=(6, 4), pady=2)
 
+        # v3.7.8：汇总口径横幅——把散落的缓存/日志小项合并成一个醒目的"本次可清约 X"大数字
+        rollup = self._compact_card(v)
+        rollup.pack(fill="x", pady=(0, 10))
+        self._rollup_value = ctk.CTkLabel(
+            rollup, text="扫描后显示本次可清总量",
+            font=ctk.CTkFont(size=19, weight="bold"), text_color="#7ee0b8")
+        self._rollup_value.pack(side="left", padx=(14, 10), pady=(9, 9))
+        self._rollup_detail = ctk.CTkLabel(
+            rollup, text="总扫描 — · 当前页已勾选 —",
+            font=ctk.CTkFont(size=11), text_color=self.MUTED, anchor="w")
+        self._rollup_detail.pack(side="left", fill="x", expand=True, pady=(9, 9))
+
         top = ctk.CTkFrame(v, fg_color="transparent")
         top.pack(fill="x", pady=(0, 10))
 
@@ -621,11 +634,70 @@ class CleanerGUI(ctk.CTk):
         tip.pack(side="left", fill="both", expand=True)
         ctk.CTkLabel(
             tip,
-            text="• 「本次可清 / 总扫描」：智能清理只处理安全项；深度、需管理员、需确认项需手动勾选。\n"
+            text="• 「本次可清约 X」= 当前清理页已勾选类别的合计；未勾的深度/需管理员/社交大项不计入，勾选后实时更新。\n"
+                 "• 「总扫描」是全部命中的缓存/日志总量；两者有差距属正常，不是清理漏项。\n"
                  "• 隔离模式默认开启：清理文件先进入恢复站，可一键还原。\n"
                  "• 大文件可在「文件迁移」中移动；系统级清理请右键「以管理员身份运行」。",
             font=ctk.CTkFont(size=11), text_color=self.SUBTEXT, justify="left",
         ).pack(anchor="w", padx=12, pady=(0, 8))
+
+    def _update_rollup(self):
+        """v3.7.8 统一口径：计算「本次可清 / 总扫描」并同步概览横幅、统计卡。
+
+        「本次可清」= 当前清理页已勾选类别的命中体积之和；未勾选的深度、
+        需管理员、社交大项一律不计入。「总扫描」= 全部命中体积。
+        返回 (total_scan, selected_size, selected_count, group_count)。
+        """
+        rollup_value = getattr(self, "_rollup_value", None)
+        if rollup_value is None:
+            return 0, 0, 0, 0
+        if not getattr(self, "_scan_results", None):
+            rollup_value.configure(text="扫描后显示本次可清总量")
+            detail = getattr(self, "_rollup_detail", None)
+            if detail is not None:
+                detail.configure(text="总扫描 — · 当前页已勾选 — · 点击「快速扫描」开始")
+            recover = getattr(self, "_stat_recover", None)
+            if recover is not None:
+                recover._value_label.configure(text="扫描后显示")
+            return 0, 0, 0, 0
+
+        cats = get_default_categories()
+        group = getattr(self, "_current_clean_group", "quick")
+        total_scan = sum(r.total_size for r in self._scan_results.values())
+        selected_size = 0
+        selected_count = 0
+        group_count = 0
+        for name, sc in self._scan_results.items():
+            cfg = cats.get(name, {})
+            if cfg.get("tab", "quick") != group:
+                continue
+            group_count += 1
+            var = self._category_vars.get(name)
+            selected = var.get() if var is not None else self._is_smart_safe(cfg)
+            if selected:
+                selected_count += 1
+                selected_size += sc.total_size
+
+        rollup_value.configure(text=f"本次可清约 {format_size(selected_size)}")
+        detail = getattr(self, "_rollup_detail", None)
+        if detail is not None:
+            group_name = "快速" if group == "quick" else "深度"
+            detail.configure(
+                text=f"总扫描 {format_size(total_scan)} · {group_name}页已勾选 {selected_count}/{group_count} 类 · 隔离可恢复")
+        recover = getattr(self, "_stat_recover", None)
+        if recover is not None:
+            recover._value_label.configure(
+                text=f"{format_size(selected_size)} / {format_size(total_scan)}")
+        return total_scan, selected_size, selected_count, group_count
+
+    def _on_category_toggle(self):
+        """勾选变化后立即刷新汇总口径，避免界面数字滞后。"""
+        total_scan, selected_size, selected_count, _ = self._update_rollup()
+        summary = getattr(self, "_summary_label", None)
+        if summary is not None and getattr(self, "_scan_results", None):
+            summary.configure(
+                text=f"本次可清约 {format_size(selected_size)}（已勾选 {selected_count} 类）"
+                     f" · 总扫描 {format_size(total_scan)}")
 
     def _refresh_dashboard(self):
         try:
@@ -636,25 +708,7 @@ class CleanerGUI(ctk.CTk):
             self._stat_total._value_label.configure(text=format_size(total))
             self._stat_used._value_label.configure(text=format_size(used))
             self._stat_free._value_label.configure(text=format_size(free))
-            if self._scan_results:
-                # 总扫描包含深度/需管理员/需确认/锁定类别；本次可清只统计当前页已勾选且智能安全的类别。
-                cats = get_default_categories()
-                group = getattr(self, "_current_clean_group", "quick")
-                total_scan = sum(r.total_size for r in self._scan_results.values())
-                smart_size = 0
-                for name, sc in self._scan_results.items():
-                    cfg = cats.get(name, {})
-                    if cfg.get("tab", "quick") != group:
-                        continue
-                    var = self._category_vars.get(name)
-                    if var is not None:
-                        selected = var.get()
-                    else:
-                        selected = self._is_smart_safe(cfg)
-                    if selected:
-                        smart_size += sc.total_size
-                self._stat_recover._value_label.configure(
-                    text=f"{format_size(smart_size)} / {format_size(total_scan)}")
+            self._update_rollup()
             score, desc, color = self._compute_health(pct, free)
             self._health_label.configure(text=str(score), text_color=color)
             self._health_desc.configure(text=desc)
@@ -878,7 +932,7 @@ class CleanerGUI(ctk.CTk):
         self._current_clean_group = "quick" if value == "快速清理" else "deep"
         self._refresh_category_list()
         if self._current_clean_group == "deep":
-            # v3.7.7：切到深度清理即默认勾选所有"可安全恢复"的项：
+            # v3.7.8：切到深度清理即默认勾选所有"可安全恢复"的项：
             # 排除 locked 永久锁定项与 high 高危项（系统还原点/休眠文件/Windows.old），
             # 但包含 advice/caution 的社交传输文件等大项（隔离可恢复）。
             cats = get_default_categories()
@@ -888,6 +942,7 @@ class CleanerGUI(ctk.CTk):
                     var.set(True)
             self._select_all_var.set(True)
             self._log("深度清理：已勾选全部可恢复项（含社交大文件），高危系统项与锁定项未勾选，可按需调整")
+        self._on_category_toggle()
 
     def _refresh_category_list(self):
         for widget in list(self._list_frame.winfo_children()):
@@ -925,6 +980,7 @@ class CleanerGUI(ctk.CTk):
 
             chk = ctk.CTkCheckBox(
                 row, text=f"{name}", variable=var, font=ctk.CTkFont(size=12),
+                command=self._on_category_toggle,
             )
             chk.pack(side="left", padx=8, pady=4)
 
@@ -965,6 +1021,7 @@ class CleanerGUI(ctk.CTk):
         val = self._select_all_var.get()
         for var in self._category_vars.values():
             var.set(val)
+        self._on_category_toggle()
 
     def _on_dry_run_toggle(self):
         self._dry_run_mode = self._dry_run_var.get()
@@ -1074,8 +1131,10 @@ class CleanerGUI(ctk.CTk):
         status = f"扫描完成：{total_files} 项 / {format_size(total_size)}"
         self._sync_progress("scan", 1, status, "扫描已完成")
         self._refresh_category_list()
+        total_scan, selected_size, selected_count, _ = self._update_rollup()
         self._summary_label.configure(
-            text=f"扫描完成：发现 {total_files} 项垃圾，可释放 {format_size(total_size)}"
+            text=f"扫描完成：发现 {total_files} 项 · 本次可清约 {format_size(selected_size)}"
+                 f"（已勾选 {selected_count} 类）· 总扫描 {format_size(total_scan)}"
         )
         self._log(f"扫描完成：{total_files} 项，{format_size(total_size)}")
         if self._current_view == "概览":
@@ -1101,6 +1160,7 @@ class CleanerGUI(ctk.CTk):
         cats = get_default_categories()
         for name, var in self._category_vars.items():
             var.set(self._is_smart_safe(cats.get(name, {})))
+        self._on_category_toggle()
 
     def _on_clean_button(self):
         if self._clean_thread and self._clean_thread.is_alive():
@@ -2112,7 +2172,7 @@ class CleanerGUI(ctk.CTk):
 
     # ======================== 恢复站视图 ========================
 
-    RESTORE_PAGE_SIZE = 40  # v3.7.7：分页渲染，避免上千项撑爆 CTkScrollableFrame 画布
+    RESTORE_PAGE_SIZE = 40  # v3.7.8：分页渲染，避免上千项撑爆 CTkScrollableFrame 画布
 
     def _build_restore_view(self):
         v = ctk.CTkFrame(self._view_container, fg_color="transparent")
@@ -2284,7 +2344,7 @@ class CleanerGUI(ctk.CTk):
         about.pack(fill="x")
         ctk.CTkLabel(
             about,
-            text="C盘清理大师 v3.7.7\n安全清理，三层保护绝不误删系统文件\n"
+            text="C盘清理大师 v3.7.8\n安全清理，三层保护绝不误删系统文件\n"
                  "扫描机制：深度递归 + 环境变量展开 + 权限提示\n"
                  "界面：左侧分组导航 + 卡片分区 + 概览仪表盘",
             font=ctk.CTkFont(size=11), text_color="#a8c4e8", justify="left",

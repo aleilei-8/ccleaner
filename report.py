@@ -148,7 +148,7 @@ def generate_clean_report(
 
     {perm_html}
 
-    <div class="footer">C盘清理大师 v3.7.7 · 安全清理，绝不误删系统文件</div>
+    <div class="footer">C盘清理大师 v3.7.8 · 安全清理，绝不误删系统文件</div>
 </div>
 </body>
 </html>"""

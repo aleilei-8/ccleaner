@@ -1,9 +1,12 @@
 # -*- coding: utf-8 -*-
-"""配置管理模块 v3.7.7
+"""配置管理模块 v3.7.8
 
 定义所有清理类别、保护规则和自动清理设置。
 所有路径和规则集中管理，便于维护和扩展。
 
+v3.7.8：借鉴"C盘清理精灵"实测命中项，新增华为电脑管家日志(971MB)、USOShared 更新日志、360 浏览器沙箱日志
+三类规则。严格只收 .txt/.etl/.log/.tmp 日志缓存，明确排除 USOPrivate 更新数据库、WPS 程序 DLL、
+Downloads/摄像头视频/系统壁纸等用户数据——这些是清理精灵虚高风险项，本工具绝不纳入。
 v3.7.7：新增 360安全浏览器 / QQ浏览器 / Windows小组件 / 腾讯视频 / QQ音乐 内核缓存规则，
 仅针对真正的缓存子目录，绝不纳入 Extensions 扩展、Application 程序目录、小程序包与聊天数据库。
 
@@ -229,6 +232,34 @@ def get_default_categories() -> Dict[str, Dict]:
             "paths": ["%SystemRoot%\\Logs", "%SystemRoot%\\Debug", "%SystemDrive%\\inetpub\\logs"],
             "description": "Windows 系统和应用日志文件（.log, .etl, .txt），清理旧日志",
             "extensions": [".log", ".etl", ".txt"],
+            "clean_target": "files",
+            "scan_mode": "deep",
+            "tab": "deep",
+            "default_enabled": True,
+        },
+        # --- v3.7.8：借鉴 C盘清理精灵命中的真实缓存（仅收缓存/日志，排除程序文件与数据库）---
+        "华为电脑管家日志": {
+            "paths": ["%ProgramData%\\HonorSDK"],
+            "description": "华为电脑管家 / HonorSDK 运行日志（实测 612 个 .txt，约 971MB）。仅删 .txt 日志，不动程序文件",
+            "extensions": [".txt"],
+            "clean_target": "files",
+            "scan_mode": "deep",
+            "tab": "deep",
+            "default_enabled": False,  # 大项，默认不勾，交由用户在深度页确认
+        },
+        "USOShared 更新日志": {
+            "paths": ["%ProgramData%\\USOShared"],
+            "description": "Windows 更新助手事件追踪日志（.etl，约 82MB）。仅删 .etl；USOPrivate 含更新数据库，永不纳入",
+            "extensions": [".etl"],
+            "clean_target": "files",
+            "scan_mode": "deep",
+            "tab": "deep",
+            "default_enabled": True,
+        },
+        "360 浏览器沙箱日志": {
+            "paths": ["%APPDATA%\\360se6\\User Data", "%APPDATA%\\360zip"],
+            "description": "360 安全浏览器 / 360压缩 的日志与临时数据（仅 .log/.txt/.tmp），不碰配置与书签",
+            "extensions": [".log", ".txt", ".tmp"],
             "clean_target": "files",
             "scan_mode": "deep",
             "tab": "deep",
