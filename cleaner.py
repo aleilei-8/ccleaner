@@ -557,7 +557,7 @@ class Cleaner:
         logger.info("开始清理类别: %s (%d 个文件, %s)", category_name,
                     category.file_count, format_size(category.total_size))
 
-        cat_deleted = cat_freed = cat_skipped = 0
+        cat_deleted = cat_freed = cat_skipped = cat_quarantined = 0
         total = len(category.files)
 
         for file_idx, file_path in enumerate(category.files):
@@ -568,6 +568,7 @@ class Cleaner:
                 cat_freed += freed
                 if qid:
                     # 隔离成功：仅计入隔离统计，不计入永久删除
+                    cat_quarantined += 1
                     result.files_quarantined += 1
                     result.size_quarantined += freed
                     result.quarantine_ids.append(qid)
@@ -594,7 +595,8 @@ class Cleaner:
         result.files_deleted += cat_deleted
         result.size_freed += cat_freed
         result.files_skipped += cat_skipped
-        self._update_category_stat(result, category_name, cat_deleted, cat_freed, cat_skipped)
+        self._update_category_stat(
+            result, category_name, cat_deleted, cat_freed, cat_skipped, cat_quarantined)
         logger.info("类别完成: %s - 删除 %d 个, 隔离 %d 个, 跳过 %d 个",
                     category_name, cat_deleted, result.files_quarantined, cat_skipped)
 
@@ -607,7 +609,7 @@ class Cleaner:
         logger.info("开始整目录清理: %s (%d 个目录, %s)", category_name,
                     category.file_count, format_size(category.total_size))
 
-        cat_deleted = cat_freed = cat_skipped = 0
+        cat_deleted = cat_freed = cat_skipped = cat_quarantined = 0
         total = len(category.files)
 
         for idx, dir_path in enumerate(category.files):
@@ -634,7 +636,8 @@ class Cleaner:
         result.files_deleted += cat_deleted
         result.size_freed += cat_freed
         result.files_skipped += cat_skipped
-        self._update_category_stat(result, category_name, cat_deleted, cat_freed, cat_skipped)
+        self._update_category_stat(
+            result, category_name, cat_deleted, cat_freed, cat_skipped, cat_quarantined)
         logger.info("整目录清理完成: %s - 删除 %d 个, 隔离 %d 个, 跳过 %d 个",
                     category_name, cat_deleted, result.files_quarantined, cat_skipped)
 
@@ -735,15 +738,17 @@ class Cleaner:
 
     @staticmethod
     def _init_category_stat(result, name):
-        result.by_category[name] = {"deleted": 0, "freed": 0, "skipped": 0}
+        result.by_category[name] = {
+            "deleted": 0, "freed": 0, "skipped": 0, "quarantined": 0}
 
     @staticmethod
-    def _update_category_stat(result, name, deleted, freed, skipped):
+    def _update_category_stat(result, name, deleted, freed, skipped, quarantined=0):
         if name not in result.by_category:
-            result.by_category[name] = {"deleted": 0, "freed": 0, "skipped": 0}
+            Cleaner._init_category_stat(result, name)
         result.by_category[name]["deleted"] += deleted
         result.by_category[name]["freed"] += freed
         result.by_category[name]["skipped"] += skipped
+        result.by_category[name]["quarantined"] += quarantined
 
     def clean_single_category(self, category: ScanCategory, dry_run: bool = False) -> CleanResult:
         """清理单个类别。"""

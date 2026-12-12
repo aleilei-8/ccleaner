@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""GUI 界面模块 v3.7.4
+"""GUI 界面模块 v3.7.6
 
-v3.7.4：修复确认弹窗页脚被 body 挤成 1×1 导致「确定/取消」点不到的问题；v3.7.3 已将快捷操作置顶。
+v3.7.6：恢复站分页渲染（修复上千项撑爆画布导致操作卡片空白），新增一键全部恢复/按大小排序；深度清理默认勾选全部可恢复大项；v3.7.5 区分「本次可清 / 总扫描」。
 
 v3.7：扫描/清理改为双进度条面板，支持全局连续清理进度、百分比、ETA 与取消。
 
@@ -170,7 +170,7 @@ class CleanerGUI(ctk.CTk):
     def __init__(self):
         super().__init__()
 
-        self.title("C盘清理大师 v3.7.4")
+        self.title("C盘清理大师 v3.7.6")
         self.geometry("1100x780")
         self.minsize(900, 660)
 
@@ -211,7 +211,7 @@ class CleanerGUI(ctk.CTk):
         self._load_icon()
         self._build_layout()
         self._refresh_dashboard()
-        self._log("欢迎使用 C盘清理大师 v3.7.4（扫描/清理双进度条 / 系统盘点 / 空间可视化 / 快照对比）")
+        self._log("欢迎使用 C盘清理大师 v3.7.6（扫描/清理双进度条 / 系统盘点 / 空间可视化 / 快照对比）")
 
     # ======================== 图标 ========================
 
@@ -264,7 +264,7 @@ class CleanerGUI(ctk.CTk):
             font=ctk.CTkFont(size=18, weight="bold"), text_color="#eaf2ff",
         ).pack(side="left")
         ctk.CTkLabel(
-            self._header, text="v3.7.4", font=ctk.CTkFont(size=10),
+            self._header, text="v3.7.6", font=ctk.CTkFont(size=10),
             text_color="#9fd8ff", fg_color="#16335f", corner_radius=6,
         ).pack(side="left", padx=(8, 0))
 
@@ -501,7 +501,7 @@ class CleanerGUI(ctk.CTk):
     # ======================== 概览（仪表盘）视图 ========================
 
     def _build_dashboard_view(self):
-        # v3.7.4：概览页可滚动；快捷操作置顶常驻，进度/空间卡片压缩避免按钮被挤出视口
+        # v3.7.6：概览页可滚动；快捷操作置顶常驻，进度/空间卡片压缩避免按钮被挤出视口
         v = ctk.CTkScrollableFrame(self._view_container, fg_color="transparent")
         self._views["概览"] = v
 
@@ -596,7 +596,8 @@ class CleanerGUI(ctk.CTk):
         self._stat_total = self._stat_card(stats, "总容量", "-")
         self._stat_used = self._stat_card(stats, "已用", "-")
         self._stat_free = self._stat_card(stats, "可用", "-")
-        self._stat_recover = self._stat_card(stats, "可清理(估)", "扫描后显示")
+        self._stat_recover = self._stat_card(stats, "本次可清 / 总扫描", "扫描后显示")
+        self._stat_recover._value_label.configure(font=ctk.CTkFont(size=13, weight="bold"))
         self._stat_total.grid(row=0, column=0, padx=6, pady=6, sticky="nsew")
         self._stat_used.grid(row=0, column=1, padx=6, pady=6, sticky="nsew")
         self._stat_free.grid(row=1, column=0, padx=6, pady=6, sticky="nsew")
@@ -619,9 +620,9 @@ class CleanerGUI(ctk.CTk):
         tip.pack(side="left", fill="both", expand=True)
         ctk.CTkLabel(
             tip,
-            text="• 普通缓存清理无需管理员；系统级清理请右键「以管理员身份运行」。\n"
+            text="• 「本次可清 / 总扫描」：智能清理只处理安全项；深度、需管理员、需确认项需手动勾选。\n"
                  "• 隔离模式默认开启：清理文件先进入恢复站，可一键还原。\n"
-                 "• 定期使用「智能清理」保持 C 盘清爽；大文件可在「文件迁移」中移动。",
+                 "• 大文件可在「文件迁移」中移动；系统级清理请右键「以管理员身份运行」。",
             font=ctk.CTkFont(size=11), text_color=self.SUBTEXT, justify="left",
         ).pack(anchor="w", padx=12, pady=(0, 8))
 
@@ -635,8 +636,24 @@ class CleanerGUI(ctk.CTk):
             self._stat_used._value_label.configure(text=format_size(used))
             self._stat_free._value_label.configure(text=format_size(free))
             if self._scan_results:
-                rec = sum(r.total_size for r in self._scan_results.values())
-                self._stat_recover._value_label.configure(text=format_size(rec))
+                # 总扫描包含深度/需管理员/需确认/锁定类别；本次可清只统计当前页已勾选且智能安全的类别。
+                cats = get_default_categories()
+                group = getattr(self, "_current_clean_group", "quick")
+                total_scan = sum(r.total_size for r in self._scan_results.values())
+                smart_size = 0
+                for name, sc in self._scan_results.items():
+                    cfg = cats.get(name, {})
+                    if cfg.get("tab", "quick") != group:
+                        continue
+                    var = self._category_vars.get(name)
+                    if var is not None:
+                        selected = var.get()
+                    else:
+                        selected = self._is_smart_safe(cfg)
+                    if selected:
+                        smart_size += sc.total_size
+                self._stat_recover._value_label.configure(
+                    text=f"{format_size(smart_size)} / {format_size(total_scan)}")
             score, desc, color = self._compute_health(pct, free)
             self._health_label.configure(text=str(score), text_color=color)
             self._health_desc.configure(text=desc)
@@ -859,6 +876,17 @@ class CleanerGUI(ctk.CTk):
     def _on_clean_group_switch(self, value):
         self._current_clean_group = "quick" if value == "快速清理" else "deep"
         self._refresh_category_list()
+        if self._current_clean_group == "deep":
+            # v3.7.6：切到深度清理即默认勾选所有"可安全恢复"的项：
+            # 排除 locked 永久锁定项与 high 高危项（系统还原点/休眠文件/Windows.old），
+            # 但包含 advice/caution 的社交传输文件等大项（隔离可恢复）。
+            cats = get_default_categories()
+            for name, var in self._category_vars.items():
+                cfg = cats.get(name, {})
+                if cfg.get("social_tier") != "locked" and cfg.get("risk_level") != "high":
+                    var.set(True)
+            self._select_all_var.set(True)
+            self._log("深度清理：已勾选全部可恢复项（含社交大文件），高危系统项与锁定项未勾选，可按需调整")
 
     def _refresh_category_list(self):
         for widget in list(self._list_frame.winfo_children()):
@@ -1061,16 +1089,17 @@ class CleanerGUI(ctk.CTk):
             self._show_view("清理")
             self._on_clean()
 
+    @staticmethod
+    def _is_smart_safe(cfg: dict) -> bool:
+        """智能清理是否会自动选中该类：非管理员、非高危、非建议/谨慎/锁定。"""
+        return (not cfg.get("requires_admin")
+                and cfg.get("risk_level") != "high"
+                and cfg.get("social_tier") not in ("advice", "caution", "locked"))
+
     def _select_safe_only(self):
         cats = get_default_categories()
         for name, var in self._category_vars.items():
-            cfg = cats.get(name, {})
-            tier = cfg.get("social_tier")
-            # 智能清理只勾选「放心清」与普通安全类别；建议/谨慎/锁定一律留给用户自行确认
-            safe = ((not cfg.get("requires_admin"))
-                    and (cfg.get("risk_level") != "high")
-                    and tier not in ("advice", "caution", "locked"))
-            var.set(safe)
+            var.set(self._is_smart_safe(cats.get(name, {})))
 
     def _on_clean_button(self):
         if self._clean_thread and self._clean_thread.is_alive():
@@ -2082,46 +2111,75 @@ class CleanerGUI(ctk.CTk):
 
     # ======================== 恢复站视图 ========================
 
+    RESTORE_PAGE_SIZE = 40  # v3.7.6：分页渲染，避免上千项撑爆 CTkScrollableFrame 画布
+
     def _build_restore_view(self):
         v = ctk.CTkFrame(self._view_container, fg_color="transparent")
         self._views["恢复站"] = v
 
         ctrl = self._card(v, "恢复站操作")
-        ctrl.pack(fill="x", pady=(0, 12))
+        ctrl.pack(fill="x", pady=(0, 8))
         ctrl_row = ctk.CTkFrame(ctrl, fg_color="transparent")
-        ctrl_row.pack(fill="x", padx=16, pady=12)
+        ctrl_row.pack(fill="x", padx=16, pady=(0, 8))
         ctk.CTkButton(ctrl_row, text="🔄 刷新列表", command=self._refresh_restore_tab,
-                      fg_color=self.COLOR_ACCENT, width=130, height=34).pack(side="left", padx=(0, 8))
+                      fg_color=self.COLOR_ACCENT, width=120, height=30).pack(side="left", padx=(0, 8))
         ctk.CTkButton(ctrl_row, text="🗑 清空隔离区", command=self._purge_all,
-                      fg_color=self.COLOR_DANGER, width=130, height=34).pack(side="left", padx=8)
+                      fg_color=self.COLOR_DANGER, width=120, height=30).pack(side="left", padx=8)
+        ctk.CTkButton(ctrl_row, text="💾 一键全部恢复", command=self._restore_all,
+                      fg_color=self.COLOR_SUCCESS, width=130, height=30).pack(side="left", padx=8)
         self._restore_count_label = ctk.CTkLabel(
             ctrl_row, text="", font=ctk.CTkFont(size=11), text_color="#a8c4e8")
         self._restore_count_label.pack(side="left", padx=10)
 
         infoc = self._card(v, "说明")
-        infoc.pack(fill="x", pady=(0, 12))
+        infoc.pack(fill="x", pady=(0, 8))
         ctk.CTkLabel(
             infoc,
-            text="隔离模式开启后，清理的文件会先移到这里而不是直接删除。\n"
-                 "恢复 = 还原到原路径；永久清除 = 真正删除（不可撤销）。",
-            text_color="#7b97bb", font=ctk.CTkFont(size=11), justify="left",
-        ).pack(anchor="w", padx=16, pady=(0, 14))
+            text="隔离文件已移出 C 盘（保存在其他盘），C 盘空间已释放；「永久清除」只是删除隔离副本、腾出隔离盘空间。\n"
+                 "恢复 = 还原到原路径；永久清除 = 真正删除（不可撤销）。列表按大小降序，仅渲染当前页以保证流畅。",
+            text_color="#7b97bb", font=ctk.CTkFont(size=10), justify="left", wraplength=900,
+        ).pack(anchor="w", padx=16, pady=(0, 8))
 
-        listc = self._card(v, "隔离项列表")
+        listc = self._card(v, "隔离项列表（按大小降序）")
         listc.pack(fill="both", expand=True)
+        nav = ctk.CTkFrame(listc, fg_color="transparent")
+        nav.pack(fill="x", padx=12, pady=(0, 4))
+        self._restore_page_label = ctk.CTkLabel(
+            nav, text="", font=ctk.CTkFont(size=11), text_color=self.SUBTEXT)
+        self._restore_page_label.pack(side="left")
+        self._restore_prev_btn = ctk.CTkButton(
+            nav, text="◀ 上一页", width=90, height=26, command=self._restore_prev_page)
+        self._restore_prev_btn.pack(side="right", padx=4)
+        self._restore_next_btn = ctk.CTkButton(
+            nav, text="下一页 ▶", width=90, height=26, command=self._restore_next_page)
+        self._restore_next_btn.pack(side="right", padx=4)
         self._restore_frame = ctk.CTkScrollableFrame(listc, fg_color="transparent")
-        self._restore_frame.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+        self._restore_frame.pack(fill="both", expand=True, padx=12, pady=(0, 10))
+        self._restore_page = 0
+        self._restore_items = []
 
     def _refresh_restore_tab(self):
         for w in list(self._restore_frame.winfo_children()):
             w.destroy()
         items = self._quarantine.list_items()
-        self._restore_count_label.configure(text=f"共 {len(items)} 项待恢复")
+        # 按大小降序，让用户先看到最占空间的项
+        items.sort(key=lambda x: x.get("size", 0), reverse=True)
+        self._restore_items = items
+        total_size = sum(i.get("size", 0) for i in items)
+        self._restore_count_label.configure(
+            text=f"共 {len(items)} 项 / {format_size(total_size)}")
         if not items:
+            self._restore_page_label.configure(text="第 0 / 0 页")
             ctk.CTkLabel(self._restore_frame, text="隔离区为空（清理文件会先进入这里，可一键恢复）",
                          text_color="#7b97bb", font=ctk.CTkFont(size=12)).pack(padx=10, pady=20)
             return
-        for it in items:
+        pages = max(1, (len(items) + self.RESTORE_PAGE_SIZE - 1) // self.RESTORE_PAGE_SIZE)
+        self._restore_page = min(self._restore_page, pages - 1)
+        start = self._restore_page * self.RESTORE_PAGE_SIZE
+        page_items = items[start:start + self.RESTORE_PAGE_SIZE]
+        self._restore_page_label.configure(
+            text=f"第 {self._restore_page + 1} / {pages} 页 · 显示 {start + 1}-{start + len(page_items)} 项")
+        for it in page_items:
             row = ctk.CTkFrame(self._restore_frame, fg_color=self.COLOR_BG_FRAME, corner_radius=8)
             row.pack(fill="x", padx=8, pady=3)
             info = (f"{it.get('category', '')} · {os.path.basename(it.get('original_path', ''))}\n"
@@ -2132,6 +2190,33 @@ class CleanerGUI(ctk.CTk):
                           command=lambda q=it["id"]: self._restore_item(q)).pack(side="right", padx=4)
             ctk.CTkButton(row, text="永久清除", width=80, height=28, fg_color=self.COLOR_DANGER,
                           command=lambda q=it["id"]: self._purge_item(q)).pack(side="right", padx=4)
+
+    def _restore_prev_page(self):
+        if self._restore_page > 0:
+            self._restore_page -= 1
+            self._refresh_restore_tab()
+
+    def _restore_next_page(self):
+        pages = max(1, (len(self._restore_items) + self.RESTORE_PAGE_SIZE - 1) // self.RESTORE_PAGE_SIZE)
+        if self._restore_page < pages - 1:
+            self._restore_page += 1
+            self._refresh_restore_tab()
+
+    def _restore_all(self):
+        items = self._quarantine.list_items()
+        if not items:
+            self._log("隔离区已为空")
+            return
+        if not self._confirm(f"确认一键恢复全部 {len(items)} 项到原路径？"):
+            return
+        done = fail = 0
+        for it in items:
+            if self._quarantine.restore(it["id"]):
+                done += 1
+            else:
+                fail += 1
+        self._log(f"一键恢复完成：成功 {done} 项，失败 {fail} 项")
+        self._refresh_restore_tab()
 
     def _restore_item(self, qid: str):
         if self._quarantine.restore(qid):
@@ -2198,7 +2283,7 @@ class CleanerGUI(ctk.CTk):
         about.pack(fill="x")
         ctk.CTkLabel(
             about,
-            text="C盘清理大师 v3.7.4\n安全清理，三层保护绝不误删系统文件\n"
+            text="C盘清理大师 v3.7.6\n安全清理，三层保护绝不误删系统文件\n"
                  "扫描机制：深度递归 + 环境变量展开 + 权限提示\n"
                  "界面：左侧分组导航 + 卡片分区 + 概览仪表盘",
             font=ctk.CTkFont(size=11), text_color="#a8c4e8", justify="left",

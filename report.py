@@ -48,6 +48,7 @@ def generate_clean_report(
     mode = "模拟清理（未实际删除）" if clean_result.dry_run else "实际清理"
     total_freed = clean_result.size_freed
     total_deleted = clean_result.files_deleted
+    total_quarantined = clean_result.files_quarantined
     total_skipped = clean_result.files_skipped
 
     # 类别统计行
@@ -60,17 +61,19 @@ def generate_clean_report(
         )
         for cat_name, stat in sorted_cats:
             deleted = stat.get("deleted", 0)
+            quarantined = stat.get("quarantined", 0)
             freed = stat.get("freed", 0)
             skipped = stat.get("skipped", 0)
             category_rows += f"""
             <tr>
                 <td>{_escape(cat_name)}</td>
                 <td class="num">{deleted}</td>
+                <td class="num">{quarantined}</td>
                 <td class="num">{_format(freed)}</td>
                 <td class="num">{skipped}</td>
             </tr>"""
     else:
-        category_rows = '<tr><td colspan="4" class="empty">无数据</td></tr>'
+        category_rows = '<tr><td colspan="5" class="empty">无数据</td></tr>'
 
     # 权限错误提示
     perm_html = ""
@@ -132,20 +135,20 @@ def generate_clean_report(
 
     <div class="cards">
         <div class="card"><div class="value">{_format(total_freed)}</div><div class="label">释放空间</div></div>
-        <div class="card"><div class="value">{total_deleted}</div><div class="label">删除项</div></div>
+        <div class="card"><div class="value">{total_deleted + total_quarantined}</div><div class="label">处理项(隔离+删除)</div></div>
         <div class="card"><div class="value">{total_skipped}</div><div class="label">跳过项</div></div>
         <div class="card"><div class="value">{len(clean_result.by_category)}</div><div class="label">处理类别</div></div>
     </div>
 
     <h2>各类别清理统计</h2>
     <table>
-        <thead><tr><th>类别</th><th class="num">删除</th><th class="num">释放空间</th><th class="num">跳过</th></tr></thead>
+        <thead><tr><th>类别</th><th class="num">删除</th><th class="num">隔离</th><th class="num">释放空间</th><th class="num">跳过</th></tr></thead>
         <tbody>{category_rows}</tbody>
     </table>
 
     {perm_html}
 
-    <div class="footer">C盘清理大师 v3.0 · 安全清理，绝不误删系统文件</div>
+    <div class="footer">C盘清理大师 v3.7.6 · 安全清理，绝不误删系统文件</div>
 </div>
 </body>
 </html>"""
